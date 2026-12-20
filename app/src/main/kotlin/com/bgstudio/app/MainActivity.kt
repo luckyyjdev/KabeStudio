@@ -1,23 +1,32 @@
 package com.bgstudio.app
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.ui.editor.EditorScreen
@@ -41,17 +50,43 @@ class MainActivity : ComponentActivity() {
             BGStudioTheme {
                 val state by editorViewModel.uiState.collectAsStateWithLifecycle()
                 var pendingPreset by remember { mutableStateOf<WallpaperPreset?>(null) }
+                val homeSnackbarHostState = remember { SnackbarHostState() }
 
-                val photoPickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.PickVisualMedia()
-                ) { uri ->
-                    if (uri != null) {
-                        editorViewModel.loadImage(uri, initialPreset = pendingPreset)
+                val imagePickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val data = result.data
+                    val pickedUri: Uri? = if (result.resultCode == Activity.RESULT_OK && data != null) {
+                        data.data ?: data.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                    } else {
+                        null
+                    }
+                    Log.d("BGStudioMain", "Picker resultCode=${result.resultCode}, uri=$pickedUri")
+                    if (pickedUri != null) {
+                        editorViewModel.loadImage(pickedUri, initialPreset = pendingPreset)
                     }
                     pendingPreset = null
                 }
 
+                fun launchImagePicker(preset: WallpaperPreset?) {
+                    pendingPreset = preset
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "image/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    imagePickerLauncher.launch(Intent.createChooser(intent, "选择动漫图片"))
+                }
+
                 val isInEditor = state.isLoadingImage || state.originalBitmap != null
+
+                LaunchedEffect(state.snackbarMessage, isInEditor) {
+                    val msg = state.snackbarMessage
+                    if (!isInEditor && msg != null) {
+                        homeSnackbarHostState.showSnackbar(msg)
+                        editorViewModel.consumeSnackbar()
+                    }
+                }
 
                 BackHandler(enabled = isInEditor) {
                     editorViewModel.closeEditor()
@@ -64,20 +99,18 @@ class MainActivity : ComponentActivity() {
                             onBack = { editorViewModel.closeEditor() }
                         )
                     } else {
-                        HomeScreen(
-                            onPickImage = {
-                                pendingPreset = null
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            onPickImageWithPreset = { preset ->
-                                pendingPreset = preset
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            HomeScreen(
+                                onPickImage = { launchImagePicker(null) },
+                                onPickImageWithPreset = { preset -> launchImagePicker(preset) }
+                            )
+                            SnackbarHost(
+                                hostState = homeSnackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                            )
+                        }
                     }
                 }
             }

@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +32,7 @@ enum class WallpaperTarget(val label: String) {
 }
 
 object ImageIO {
+    private const val TAG = "BGStudioImageIO"
 
     suspend fun loadBitmapFromUri(
         context: Context,
@@ -38,36 +40,54 @@ object ImageIO {
         maxDimension: Int = 3840
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: error("无法读取图片流")
+            Log.d(TAG, "Loading bitmap from uri=$uri")
+            // Copy URI stream once to cache file so one-shot / MIUI content providers always work
+            val tempFile = File(context.cacheDir, "picked_source_${System.currentTimeMillis()}.tmp")
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: error("无法读取图片流 (uri=$uri)")
 
-            var sampleSize = 1
-            val longest = maxOf(bounds.outWidth, bounds.outHeight)
-            while (longest / sampleSize > maxDimension) {
-                sampleSize *= 2
-            }
+                if (!tempFile.exists() || tempFile.length() == 0L) {
+                    error("图片文件内容为空")
+                }
 
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    error("无法解析图片尺寸，可能是不支持的格式")
+                }
 
-            val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: error("图片解码失败")
+                var sampleSize = 1
+                val longest = maxOf(bounds.outWidth, bounds.outHeight)
+                while (longest / sampleSize > maxDimension) {
+                    sampleSize *= 2
+                }
 
-            val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
-                runCatching {
-                    ExifInterface(stream).getAttributeInt(
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+
+                val raw = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOptions)
+                    ?: error("图片解码失败")
+
+                val orientation = runCatching {
+                    ExifInterface(tempFile.absolutePath).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION,
                         ExifInterface.ORIENTATION_NORMAL
                     )
                 }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-            } ?: ExifInterface.ORIENTATION_NORMAL
 
-            applyExifOrientation(raw, orientation)
+                Log.d(TAG, "Decoded bitmap ${raw.width}x${raw.height}, exif=$orientation")
+                applyExifOrientation(raw, orientation)
+            } finally {
+                tempFile.delete()
+            }
+        }.onFailure { e ->
+            Log.e(TAG, "Failed to load bitmap from uri=$uri", e)
         }
     }
 
