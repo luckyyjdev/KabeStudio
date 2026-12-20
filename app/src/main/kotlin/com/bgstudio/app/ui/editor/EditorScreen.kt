@@ -516,26 +516,27 @@ fun EditorScreen(
                                     )
                                 }
                                 Text(
-                                    text = "原图",
+                                    text = originalBitmap?.let { "原图 ${it.width}×${it.height}" } ?: "原图",
                                     color = Color.White,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .background(Color.Black.copy(alpha = 0.62f))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                                 Text(
-                                    text = state.activeUpscaleModel?.displayName ?: "超分后",
+                                    text = state.upscaledBitmap?.let { "超分后 ${it.width}×${it.height}" }
+                                        ?: (state.activeUpscaleModel?.displayName ?: "超分后"),
                                     color = Color(0xFF34D399),
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .background(Color.Black.copy(alpha = 0.62f))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -596,19 +597,39 @@ fun EditorScreen(
                     EditorTab.UPSCALE -> {
                         val orig = state.originalBitmap
                         val up = state.upscaledBitmap
+                        val predictedRes = if (orig != null) {
+                            val scale = state.selectedUpscaleModel.scale
+                            val maxOut = 4608
+                            val rawW = orig.width * scale
+                            val rawH = orig.height * scale
+                            if (rawW > maxOut || rawH > maxOut) {
+                                val f = maxOut.toFloat() / max(rawW, rawH)
+                                "${(orig.width * f).toInt() * scale}×${(orig.height * f).toInt() * scale}"
+                            } else {
+                                "${rawW}×${rawH}"
+                            }
+                        } else {
+                            "-"
+                        }
                         UpscalePanel(
                             selectedModel = state.selectedUpscaleModel,
                             activeModel = state.activeUpscaleModel,
                             sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
+                            predictedResolution = predictedRes,
                             upscaledResolution = up?.let { "${it.width}×${it.height}" },
                             telemetry = state.upscaleTelemetry,
+                            useVulkanGpu = state.useVulkanGpu,
+                            tilePreset = state.tilePreset,
                             isUpscaling = state.isUpscaling,
                             progress = state.upscaleProgress,
                             showCompare = state.showUpscaleCompare,
                             onSelectModel = { viewModel.selectUpscaleModel(it) },
+                            onSetUseVulkan = { viewModel.setUseVulkanGpu(it) },
+                            onSetTilePreset = { viewModel.setTilePreset(it) },
                             onRunUpscale = { viewModel.runUpscale() },
                             onCancelUpscale = { viewModel.cancelUpscale() },
                             onToggleCompare = { viewModel.toggleUpscaleCompare() },
+                            onSaveUpscaledRaw = { viewModel.saveUpscaledRawToGallery() },
                             onClearUpscaled = { viewModel.clearUpscaled() }
                         )
                     }

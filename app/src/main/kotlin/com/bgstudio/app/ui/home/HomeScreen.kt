@@ -261,7 +261,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "我的壁纸工程",
+                            text = "我的壁纸项目",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = StudioTextPrimary
@@ -277,14 +277,14 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "全部工程 (${historyEntries.size})",
+                            text = "全部项目 (${historyEntries.size})",
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioPrimary,
                             fontWeight = FontWeight.SemiBold
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "展开全部工程",
+                            contentDescription = "展开全部项目",
                             tint = StudioPrimary,
                             modifier = Modifier.size(16.dp)
                         )

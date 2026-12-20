@@ -43,7 +43,7 @@ data class HistoryEntry(
     val displayName: String
         get() = name.ifBlank {
             val dateStr = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(updatedAt))
-            "壁纸工程 $dateStr"
+            "壁纸项目 $dateStr"
         }
 }
 
@@ -81,7 +81,7 @@ class HistoryRepository(private val context: Context) {
     ): String = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        val defaultName = "壁纸工程 ${SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(now))}"
+        val defaultName = "壁纸项目 ${SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(now))}"
         val imageFile = File(historyDir, "${id}.jpg")
         val thumbFile = File(historyDir, "${id}_thumb.jpg")
 
@@ -253,7 +253,7 @@ class HistoryRepository(private val context: Context) {
     suspend fun loadEntryBitmap(entry: HistoryEntry): Result<Bitmap> = withContext(Dispatchers.IO) {
         runCatching {
             val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-            BitmapFactory.decodeFile(entry.imagePath, opts) ?: error("工程图片文件已丢失")
+            BitmapFactory.decodeFile(entry.imagePath, opts) ?: error("项目图片文件已丢失")
         }
     }
 }

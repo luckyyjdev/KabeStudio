@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -481,48 +482,96 @@ fun UpscalePanel(
     selectedModel: UpscaleModel,
     activeModel: UpscaleModel?,
     sourceResolution: String,
+    predictedResolution: String,
     upscaledResolution: String?,
     telemetry: String?,
+    useVulkanGpu: Boolean,
+    tilePreset: UpscaleTilePreset,
     isUpscaling: Boolean,
     progress: Float,
     showCompare: Boolean,
     onSelectModel: (UpscaleModel) -> Unit,
+    onSetUseVulkan: (Boolean) -> Unit,
+    onSetTilePreset: (UpscaleTilePreset) -> Unit,
     onRunUpscale: () -> Unit,
     onCancelUpscale: () -> Unit,
     onToggleCompare: () -> Unit,
+    onSaveUpscaledRaw: () -> Unit,
     onClearUpscaled: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .height(246.dp)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Prominent Resolution & Status Banner
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(StudioSurfaceElevated)
+                .border(
+                    width = 1.dp,
+                    color = if (upscaledResolution != null) Color(0xFF34D399).copy(alpha = 0.5f)
+                    else StudioOutline.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
                 Text(
-                    text = "本地 AI 动漫超分",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = StudioTextPrimary
+                    text = if (upscaledResolution != null) "超分后分辨率" else "预计输出分辨率",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioTextSecondary
                 )
-                if (telemetry != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = telemetry,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioSecondary
+                        text = sourceResolution,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StudioTextSecondary
+                    )
+                    Text(
+                        text = "  →  ",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StudioTextSecondary
+                    )
+                    Text(
+                        text = upscaledResolution ?: predictedResolution,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (upscaledResolution != null) Color(0xFF34D399) else StudioPrimary
                     )
                 }
             }
-            Text(
-                text = if (upscaledResolution != null) "$sourceResolution → $upscaledResolution" else sourceResolution,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (upscaledResolution != null) Color(0xFF34D399) else StudioTextSecondary
-            )
+            if (telemetry != null) {
+                Text(
+                    text = telemetry,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = StudioSecondary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(StudioSecondary.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            } else {
+                Text(
+                    text = "${selectedModel.scale}x 放大",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = StudioPrimary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(StudioPrimary.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
         }
 
         // Model selector cards
@@ -570,6 +619,41 @@ fun UpscalePanel(
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioTextSecondary,
                         maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Compute Backend & Tile Size Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Backend toggle: Vulkan GPU vs CPU
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MiniOptionChip(
+                    label = "Vulkan GPU",
+                    selected = useVulkanGpu,
+                    enabled = !isUpscaling,
+                    onClick = { onSetUseVulkan(true) }
+                )
+                MiniOptionChip(
+                    label = "CPU 多核",
+                    selected = !useVulkanGpu,
+                    enabled = !isUpscaling,
+                    onClick = { onSetUseVulkan(false) }
+                )
+            }
+
+            // Tile mode toggle: Low Mem / Balanced / Fast
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                UpscaleTilePreset.entries.forEach { preset ->
+                    MiniOptionChip(
+                        label = preset.label,
+                        selected = tilePreset == preset,
+                        enabled = !isUpscaling,
+                        onClick = { onSetTilePreset(preset) }
                     )
                 }
             }
@@ -645,20 +729,29 @@ fun UpscalePanel(
                         onClick = onToggleCompare,
                         modifier = Modifier.height(44.dp),
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Compare,
                             null,
                             tint = if (showCompare) StudioSecondary else StudioTextPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (showCompare) "关闭对比" else "分屏对比",
+                            text = if (showCompare) "关对比" else "对比",
                             fontSize = 12.sp,
                             color = if (showCompare) StudioSecondary else StudioTextPrimary
                         )
+                    }
+                    IconButton(
+                        onClick = onSaveUpscaledRaw,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(StudioSurfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.SaveAlt, "保存超分原画", tint = Color(0xFF34D399))
                     }
                     IconButton(
                         onClick = onClearUpscaled,
@@ -672,5 +765,33 @@ fun UpscalePanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MiniOptionChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) StudioPrimaryContainer else StudioSurfaceElevated)
+            .border(
+                width = 1.dp,
+                color = if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(9.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) StudioTextPrimary else StudioTextSecondary
+        )
     }
 }

@@ -56,6 +56,8 @@ object AnimeUpscaler {
         context: Context,
         source: Bitmap,
         model: UpscaleModel,
+        preferVulkan: Boolean = true,
+        tileSizeOverride: Int? = null,
         cancelFlag: AtomicBoolean,
         onProgress: (Float) -> Unit
     ): Result<UpscaleResult> = withContext(Dispatchers.Default) {
@@ -85,12 +87,16 @@ object AnimeUpscaler {
                 val outH = safeInput.height * model.scale
                 val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
 
-                if (!gpuInitialized.get()) {
-                    val ok = nativeInitGpu()
-                    gpuAvailable.set(ok)
-                    gpuInitialized.set(true)
+                val useVulkan = if (preferVulkan) {
+                    if (!gpuInitialized.get()) {
+                        val ok = nativeInitGpu()
+                        gpuAvailable.set(ok)
+                        gpuInitialized.set(true)
+                    }
+                    gpuAvailable.get()
+                } else {
+                    false
                 }
-                val useVulkan = gpuAvailable.get()
 
                 val listener = object : UpscaleProgressListener {
                     override fun onProgress(progress: Float) {
@@ -100,6 +106,8 @@ object AnimeUpscaler {
                     override fun isCancelled(): Boolean = cancelFlag.get()
                 }
 
+                val effectiveTileSize = (tileSizeOverride ?: model.tileSize).coerceIn(96, 400)
+
                 val code = nativeUpscaleBitmap(
                     assetManager = context.assets,
                     paramPath = model.paramAsset,
@@ -107,7 +115,7 @@ object AnimeUpscaler {
                     inputBitmap = safeInput,
                     outputBitmap = output,
                     scale = model.scale,
-                    tileSize = model.tileSize,
+                    tileSize = effectiveTileSize,
                     tilePad = model.tilePad,
                     useVulkan = useVulkan,
                     listener = listener

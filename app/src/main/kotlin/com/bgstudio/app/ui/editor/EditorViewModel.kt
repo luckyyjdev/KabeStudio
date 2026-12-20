@@ -39,6 +39,12 @@ enum class EditorTab(val label: String) {
     UPSCALE("超分")
 }
 
+enum class UpscaleTilePreset(val label: String, val tileSize: Int) {
+    LOW_MEM("省内存", 128),
+    BALANCED("均衡", 200),
+    FAST("极速", 320)
+}
+
 data class EditorUiState(
     val isLoadingImage: Boolean = false,
     val currentHistoryId: String? = null,
@@ -52,6 +58,8 @@ data class EditorUiState(
     val activePresetId: String? = null,
     val previewOverlay: PreviewOverlayMode = PreviewOverlayMode.NONE,
     val selectedUpscaleModel: UpscaleModel = UpscaleModel.REAL_ESRGAN_ANIME_2X,
+    val useVulkanGpu: Boolean = true,
+    val tilePreset: UpscaleTilePreset = UpscaleTilePreset.BALANCED,
     val isUpscaling: Boolean = false,
     val upscaleProgress: Float = 0f,
     val upscaleTelemetry: String? = null,
@@ -367,12 +375,49 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedUpscaleModel = model) }
     }
 
+    fun setUseVulkanGpu(enabled: Boolean) {
+        _uiState.update { it.copy(useVulkanGpu = enabled) }
+    }
+
+    fun setTilePreset(preset: UpscaleTilePreset) {
+        _uiState.update { it.copy(tilePreset = preset) }
+    }
+
+    fun saveUpscaledRawToGallery() {
+        val upscaled = _uiState.value.upscaledBitmap ?: return
+        if (_uiState.value.isExporting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val res = ImageIO.saveToGallery(getApplication(), upscaled, ExportFormat.PNG)
+            res.fold(
+                onSuccess = { path ->
+                    _uiState.update {
+                        it.copy(
+                            isExporting = false,
+                            snackbarMessage = "已保存超分原画 (${upscaled.width}×${upscaled.height})：$path"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isExporting = false,
+                            snackbarMessage = "保存失败：${err.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun runUpscale() {
         val state = _uiState.value
         val source = state.originalBitmap ?: return
         if (state.isUpscaling) return
 
         val model = state.selectedUpscaleModel
+        val preferVulkan = state.useVulkanGpu
+        val tileSizeOverride = state.tilePreset.tileSize
         upscaleCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         val currentFlag = upscaleCancelFlag
 
@@ -388,6 +433,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 context = getApplication(),
                 source = source,
                 model = model,
+                preferVulkan = preferVulkan,
+                tileSizeOverride = tileSizeOverride,
                 cancelFlag = currentFlag,
                 onProgress = { p ->
                     _uiState.update { it.copy(upscaleProgress = p) }

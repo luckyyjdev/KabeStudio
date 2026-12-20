@@ -144,13 +144,13 @@ fun ProjectsScreen(
                 }
                 Column {
                     Text(
-                        text = "全部壁纸工程",
+                        text = "全部壁纸项目",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = StudioTextPrimary
                     )
                     Text(
-                        text = "共 ${projects.size} 个工程",
+                        text = "共 ${projects.size} 个项目",
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioTextSecondary
                     )
@@ -173,7 +173,7 @@ fun ProjectsScreen(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "新建工程",
+                    text = "新建项目",
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
@@ -185,7 +185,7 @@ fun ProjectsScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("搜索工程名称或风格...", color = StudioTextSecondary, fontSize = 14.sp) },
+            placeholder = { Text("搜索项目名称或风格...", color = StudioTextSecondary, fontSize = 14.sp) },
             leadingIcon = {
                 Icon(Icons.Rounded.Search, contentDescription = null, tint = StudioTextSecondary)
             },
@@ -254,7 +254,7 @@ fun ProjectsScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = if (projects.isEmpty()) "还没有壁纸工程，点击右上角新建吧" else "没有找到匹配的工程",
+                        text = if (projects.isEmpty()) "还没有壁纸项目，点击右上角新建吧" else "没有找到匹配的项目",
                         style = MaterialTheme.typography.bodyMedium,
                         color = StudioTextSecondary
                     )
@@ -289,7 +289,7 @@ fun ProjectsScreen(
         var draftName by remember(target.id) { mutableStateOf(target.displayName) }
         AlertDialog(
             onDismissRequest = { renamingTarget = null },
-            title = { Text("重命名壁纸工程") },
+            title = { Text("重命名壁纸项目") },
             text = {
                 OutlinedTextField(
                     value = draftName,
@@ -406,7 +406,7 @@ private fun ProjectGridCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "工程操作",
+                        contentDescription = "项目操作",
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
@@ -448,7 +448,7 @@ private fun ProjectGridCard(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("删除工程", color = StudioError) },
+                        text = { Text("删除项目", color = StudioError) },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = StudioError) },
                         onClick = {
                             menuExpanded = false
