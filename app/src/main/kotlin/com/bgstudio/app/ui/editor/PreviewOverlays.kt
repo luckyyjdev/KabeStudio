@@ -3,6 +3,7 @@ package com.bgstudio.app.ui.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,7 +44,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgstudio.app.domain.PreviewOverlayMode
@@ -97,28 +100,31 @@ fun SimulatedWallpaperOverlay(
 @Composable
 private fun FakeStatusBar(
     contentColor: Color,
+    scale: Float,
     modifier: Modifier = Modifier
 ) {
+    val iconSz = (11f * scale).coerceIn(8f, 13f).dp
+    val fontSz = (10f * scale).coerceIn(7.5f, 11.5f).sp
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = (12f * scale).dp, vertical = (6f * scale).dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = "12:30",
             color = contentColor,
-            fontSize = 11.sp,
+            fontSize = fontSz,
             fontWeight = FontWeight.SemiBold
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.SignalCellularAlt, null, tint = contentColor, modifier = Modifier.size(12.dp))
-            Icon(Icons.Rounded.Wifi, null, tint = contentColor, modifier = Modifier.size(12.dp))
-            Icon(Icons.Rounded.BatteryFull, null, tint = contentColor, modifier = Modifier.size(13.dp))
+            Icon(Icons.Rounded.SignalCellularAlt, null, tint = contentColor, modifier = Modifier.size(iconSz))
+            Icon(Icons.Rounded.Wifi, null, tint = contentColor, modifier = Modifier.size(iconSz))
+            Icon(Icons.Rounded.BatteryFull, null, tint = contentColor, modifier = Modifier.size(iconSz + 1.dp))
         }
     }
 }
@@ -129,102 +135,130 @@ private fun HomeScreenOverlay(
     modifier: Modifier = Modifier
 ) {
     val labelColor = if (lightText) Color.White else Color(0xFF14161D)
-    val shadowColor = if (lightText) Color.Black.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.45f)
-    val labelStyle = TextStyle(
-        color = labelColor,
-        fontSize = 9.5.sp,
-        fontWeight = FontWeight.Medium,
-        shadow = Shadow(color = shadowColor, offset = Offset(0f, 1f), blurRadius = 3f)
-    )
+    val shadowColor = if (lightText) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.5f)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column {
-            FakeStatusBar(contentColor = labelColor)
-            Spacer(modifier = Modifier.height(10.dp))
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // Scale UI elements proportionally to the preview canvas width (reference width ~ 220dp)
+        val scale = (maxWidth.value / 220f).coerceIn(0.65f, 1.35f)
+        val iconBoxSize = (34f * scale).coerceIn(22f, 44f).dp
+        val iconGlyphSize = (18f * scale).coerceIn(12f, 24f).dp
+        val cornerRadius = (10f * scale).coerceIn(6f, 14f).dp
+        val labelFontSize = (9f * scale).coerceIn(7f, 11f).sp
+        val hPad = (8f * scale).dp
 
-            // Simulated Search Pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (lightText) Color.White.copy(alpha = 0.22f)
-                        else Color.Black.copy(alpha = 0.14f)
+        val labelStyle = TextStyle(
+            color = labelColor,
+            fontSize = labelFontSize,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            shadow = Shadow(color = shadowColor, offset = Offset(0f, 1f), blurRadius = 3f)
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = hPad, vertical = (4f * scale).dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                FakeStatusBar(contentColor = labelColor, scale = scale)
+                Spacer(modifier = Modifier.height((8f * scale).dp))
+
+                // Simulated Search Pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = (6f * scale).dp)
+                        .height((26f * scale).coerceIn(20f, 34f).dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (lightText) Color.White.copy(alpha = 0.22f)
+                            else Color.Black.copy(alpha = 0.14f)
+                        )
+                        .padding(horizontal = (10f * scale).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = labelColor.copy(alpha = 0.9f),
+                        modifier = Modifier.size((13f * scale).dp)
                     )
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = labelColor.copy(alpha = 0.9f),
-                    modifier = Modifier.size(15.dp)
+                    Spacer(modifier = Modifier.width((6f * scale).dp))
+                    Text(
+                        text = "搜索应用...",
+                        color = labelColor.copy(alpha = 0.85f),
+                        fontSize = (9.5f * scale).coerceIn(7.5f, 11f).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height((14f * scale).dp))
+
+                // Symmetric 4-column App Icon Rows using equal weight(1f)
+                IconRow(
+                    apps = TopRowApps,
+                    iconBoxSize = iconBoxSize,
+                    iconGlyphSize = iconGlyphSize,
+                    cornerRadius = cornerRadius,
+                    labelStyle = labelStyle
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "搜索应用或网页...",
-                    color = labelColor.copy(alpha = 0.85f),
-                    fontSize = 10.sp
+                Spacer(modifier = Modifier.height((10f * scale).dp))
+                IconRow(
+                    apps = SecondRowApps,
+                    iconBoxSize = iconBoxSize,
+                    iconGlyphSize = iconGlyphSize,
+                    cornerRadius = cornerRadius,
+                    labelStyle = labelStyle
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // App Icon Rows
-            IconRow(apps = TopRowApps, labelStyle = labelStyle)
-            Spacer(modifier = Modifier.height(12.dp))
-            IconRow(apps = SecondRowApps, labelStyle = labelStyle)
-        }
-
-        // Bottom Dock
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        if (lightText) Color.Black.copy(alpha = 0.22f)
-                        else Color.White.copy(alpha = 0.30f)
-                    )
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                DockApps.forEach { app ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Bottom Dock
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape((18f * scale).dp))
+                        .background(
+                            if (lightText) Color.Black.copy(alpha = 0.22f)
+                            else Color.White.copy(alpha = 0.30f)
+                        )
+                        .padding(horizontal = (4f * scale).dp, vertical = (8f * scale).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DockApps.forEach { app ->
                         Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(app.bgColor),
+                            modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = app.icon,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(iconBoxSize)
+                                    .clip(RoundedCornerShape(cornerRadius))
+                                    .background(app.bgColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = app.icon,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(iconGlyphSize)
+                                )
+                            }
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height((6f * scale).dp))
+                Box(
+                    modifier = Modifier
+                        .width((60f * scale).dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(labelColor.copy(alpha = 0.7f))
+                )
+                Spacer(modifier = Modifier.height(3.dp))
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            // Gesture indicator pill
-            Box(
-                modifier = Modifier
-                    .width(72.dp)
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(labelColor.copy(alpha = 0.7f))
-            )
-            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }
@@ -232,21 +266,26 @@ private fun HomeScreenOverlay(
 @Composable
 private fun IconRow(
     apps: List<MockAppIcon>,
+    iconBoxSize: Dp,
+    iconGlyphSize: Dp,
+    cornerRadius: Dp,
     labelStyle: TextStyle
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly
+        verticalAlignment = Alignment.Top
     ) {
         apps.forEach { app ->
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(52.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 2.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(iconBoxSize)
+                        .clip(RoundedCornerShape(cornerRadius))
                         .background(app.bgColor),
                     contentAlignment = Alignment.Center
                 ) {
@@ -254,15 +293,16 @@ private fun IconRow(
                         imageVector = app.icon,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(iconGlyphSize)
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = app.name,
                     style = labelStyle,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -273,130 +313,123 @@ private fun IconRow(
 private fun LockScreenOverlay(modifier: Modifier = Modifier) {
     val clockShadow = Shadow(color = Color.Black.copy(alpha = 0.45f), offset = Offset(0f, 2f), blurRadius = 8f)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            FakeStatusBar(contentColor = Color.White)
-            Spacer(modifier = Modifier.height(14.dp))
-            Icon(
-                imageVector = Icons.Rounded.Lock,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "12:30",
-                style = TextStyle(
-                    color = Color.White,
-                    fontSize = 54.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-1).sp,
-                    shadow = clockShadow
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val scale = (maxWidth.value / 220f).coerceIn(0.65f, 1.35f)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = (10f * scale).dp, vertical = (6f * scale).dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                FakeStatusBar(contentColor = Color.White, scale = scale)
+                Spacer(modifier = Modifier.height((12f * scale).dp))
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.size((14f * scale).dp)
                 )
-            )
-            Text(
-                text = "12月20日 星期日",
-                style = TextStyle(
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    shadow = clockShadow
-                )
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            // Mock Notification Pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth(0.86f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black.copy(alpha = 0.34f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF8B7BFF)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChatBubble,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "BGStudio 预览通知",
+                Spacer(modifier = Modifier.height((4f * scale).dp))
+                Text(
+                    text = "12:30",
+                    style = TextStyle(
                         color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = (46f * scale).coerceIn(32f, 58f).sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = (-1).sp,
+                        shadow = clockShadow
                     )
-                    Text(
-                        text = "检验锁屏时间与通知卡片的对比清晰度",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 9.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "12月20日 星期日",
+                    style = TextStyle(
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = (11.5f * scale).coerceIn(9f, 14f).sp,
+                        fontWeight = FontWeight.Medium,
+                        shadow = clockShadow
                     )
+                )
+                Spacer(modifier = Modifier.height((14f * scale).dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .clip(RoundedCornerShape((14f * scale).dp))
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .padding(horizontal = (10f * scale).dp, vertical = (8f * scale).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size((20f * scale).dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF8B7BFF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubble,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size((11f * scale).dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width((8f * scale).dp))
+                    Column {
+                        Text(
+                            text = "BGStudio 预览通知",
+                            color = Color.White,
+                            fontSize = (10f * scale).coerceIn(8f, 12f).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "检验锁屏时间与通知对比度",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = (8.5f * scale).coerceIn(7f, 10.5f).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-        }
 
-        // Bottom Lockscreen Shortcuts
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.36f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(horizontal = (12f * scale).dp, vertical = (6f * scale).dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FlashlightOn,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    val btnSz = (32f * scale).coerceIn(24f, 40f).dp
+                    Box(
+                        modifier = Modifier
+                            .size(btnSz)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.FlashlightOn, null, tint = Color.White, modifier = Modifier.size((15f * scale).dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(btnSz)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, null, tint = Color.White, modifier = Modifier.size((15f * scale).dp))
+                    }
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .width((60f * scale).dp)
+                        .height(3.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.36f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CameraAlt,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                        .background(Color.White.copy(alpha = 0.75f))
+                )
+                Spacer(modifier = Modifier.height(3.dp))
             }
-            Box(
-                modifier = Modifier
-                    .width(72.dp)
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.75f))
-            )
-            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }

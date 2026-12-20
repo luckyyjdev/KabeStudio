@@ -1,6 +1,6 @@
 package com.bgstudio.app.ui.editor
 
-import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,8 +62,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,10 +75,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bgstudio.app.domain.CanvasFillMode
+import com.bgstudio.app.domain.CropParams
 import com.bgstudio.app.domain.ImageProcessor
 import com.bgstudio.app.ui.theme.StudioObsidian
 import com.bgstudio.app.ui.theme.StudioOutline
@@ -85,6 +90,8 @@ import com.bgstudio.app.ui.theme.StudioSurface
 import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -235,13 +242,14 @@ fun EditorScreen(
                             )
                             .background(Color.Black)
                             .clipToBounds()
-                            .pointerInput(Unit) {
+                            .pointerInput(targetRatio) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     if (size.width > 0 && size.height > 0) {
                                         viewModel.updateCropGesture(
                                             scaleDelta = zoom,
                                             panXNorm = pan.x / size.width.toFloat(),
-                                            panYNorm = pan.y / size.height.toFloat()
+                                            panYNorm = pan.y / size.height.toFloat(),
+                                            canvasAspectRatio = targetRatio
                                         )
                                     }
                                 }
@@ -257,7 +265,6 @@ fun EditorScreen(
                             }
                     ) {
                         val canvasWidthPx = constraints.maxWidth.toFloat()
-                        val canvasHeightPx = constraints.maxHeight.toFloat()
 
                         val activeImageBitmap = remember(activeBitmap) { activeBitmap.asImageBitmap() }
                         val originalImageBitmap = remember(originalBitmap) { originalBitmap?.asImageBitmap() }
@@ -268,22 +275,6 @@ fun EditorScreen(
                                 ColorMatrix(ImageProcessor.buildColorMatrixValues(state.adjustments))
                             )
                         }
-
-                        val contentScale = if (state.crop.fillMode == CanvasFillMode.CROP_FILL) {
-                            ContentScale.Crop
-                        } else {
-                            ContentScale.Fit
-                        }
-
-                        val transformModifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = state.crop.scale * if (state.crop.flipHorizontal) -1f else 1f
-                                scaleY = state.crop.scale
-                                rotationZ = state.crop.rotationDegrees.toFloat()
-                                translationX = state.crop.offsetX * canvasWidthPx
-                                translationY = state.crop.offsetY * canvasHeightPx
-                            }
 
                         // Background extension layer
                         if (state.crop.fillMode == CanvasFillMode.GRADIENT_COLOR) {
@@ -321,23 +312,22 @@ fun EditorScreen(
                             Modifier
                         }
 
-                        // Main Wallpaper Image (with optional Upscale split compare)
+                        // Main Wallpaper Layer drawn via unclipped Canvas (zero black borders on pan!)
                         if (state.showUpscaleCompare && originalImageBitmap != null && state.hasUpscaled) {
-                            // Right side: Upscaled
-                            Image(
-                                bitmap = activeImageBitmap,
-                                contentDescription = "超分结果",
-                                contentScale = contentScale,
+                            WallpaperCanvasLayer(
+                                imageBitmap = activeImageBitmap,
+                                crop = state.crop,
                                 colorFilter = colorFilter,
-                                modifier = transformModifier.then(blurMod)
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(blurMod)
                             )
-                            // Left side: Original clipped to splitFraction
-                            Image(
-                                bitmap = originalImageBitmap,
-                                contentDescription = "原图",
-                                contentScale = contentScale,
+                            WallpaperCanvasLayer(
+                                imageBitmap = originalImageBitmap,
+                                crop = state.crop,
                                 colorFilter = colorFilter,
-                                modifier = transformModifier
+                                modifier = Modifier
+                                    .fillMaxSize()
                                     .then(blurMod)
                                     .drawWithContent {
                                         clipRect(right = size.width * splitFraction) {
@@ -351,12 +341,13 @@ fun EditorScreen(
                             } else {
                                 activeImageBitmap
                             }
-                            Image(
-                                bitmap = displayImg,
-                                contentDescription = "壁纸预览",
-                                contentScale = contentScale,
+                            WallpaperCanvasLayer(
+                                imageBitmap = displayImg,
+                                crop = state.crop,
                                 colorFilter = colorFilter,
-                                modifier = transformModifier.then(blurMod)
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(blurMod)
                             )
                         }
 
@@ -449,7 +440,6 @@ fun EditorScreen(
                                             .graphicsLayer { rotationZ = 90f }
                                     )
                                 }
-                                // Labels
                                 Text(
                                     text = "原图",
                                     color = Color.White,
@@ -507,7 +497,6 @@ fun EditorScreen(
                         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                     )
             ) {
-                // Active Tool Panel Content
                 when (state.selectedTab) {
                     EditorTab.PRESETS -> PresetsPanel(
                         presets = presets,
@@ -598,6 +587,60 @@ fun EditorScreen(
                 showExportSheet = false
             }
         )
+    }
+}
+
+/**
+ * Renders the full unclipped source bitmap with exact scale, pan, rotation, and flip.
+ * Matches ImageProcessor.renderFinalWallpaper 1:1 so panning reveals the entire image without black edges.
+ */
+@Composable
+private fun WallpaperCanvasLayer(
+    imageBitmap: ImageBitmap,
+    crop: CropParams,
+    colorFilter: ColorFilter?,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val cw = size.width
+        val ch = size.height
+        val iw = imageBitmap.width.toFloat()
+        val ih = imageBitmap.height.toFloat()
+        if (cw <= 0f || ch <= 0f || iw <= 0f || ih <= 0f) return@Canvas
+
+        val isRotated90 = crop.rotationDegrees % 180 != 0
+        val orientedW = if (isRotated90) ih else iw
+        val orientedH = if (isRotated90) iw else ih
+
+        val baseScale = when (crop.fillMode) {
+            CanvasFillMode.CROP_FILL -> max(cw / orientedW, ch / orientedH)
+            CanvasFillMode.BLUR_BACKGROUND, CanvasFillMode.GRADIENT_COLOR -> min(cw / orientedW, ch / orientedH)
+        }
+        val finalScale = baseScale * crop.scale
+
+        val drawW = (iw * finalScale).roundToInt().coerceAtLeast(1)
+        val drawH = (ih * finalScale).roundToInt().coerceAtLeast(1)
+
+        withTransform({
+            translate(
+                left = cw / 2f + crop.offsetX * cw,
+                top = ch / 2f + crop.offsetY * ch
+            )
+            if (crop.rotationDegrees % 360 != 0) {
+                rotate(degrees = crop.rotationDegrees.toFloat(), pivot = androidx.compose.ui.geometry.Offset.Zero)
+            }
+            if (crop.flipHorizontal) {
+                scale(scaleX = -1f, scaleY = 1f, pivot = androidx.compose.ui.geometry.Offset.Zero)
+            }
+        }) {
+            drawImage(
+                image = imageBitmap,
+                dstOffset = IntOffset(-drawW / 2, -drawH / 2),
+                dstSize = IntSize(drawW, drawH),
+                colorFilter = colorFilter,
+                filterQuality = FilterQuality.Medium
+            )
+        }
     }
 }
 

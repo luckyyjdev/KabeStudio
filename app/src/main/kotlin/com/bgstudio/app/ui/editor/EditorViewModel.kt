@@ -6,10 +6,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bgstudio.app.data.ExportFormat
+import com.bgstudio.app.data.HistoryEntry
+import com.bgstudio.app.data.HistoryRepository
 import com.bgstudio.app.data.ImageIO
 import com.bgstudio.app.data.PresetRepository
 import com.bgstudio.app.data.WallpaperTarget
 import com.bgstudio.app.domain.AdjustmentParams
+import com.bgstudio.app.domain.BuiltInPresets
 import com.bgstudio.app.domain.CanvasFillMode
 import com.bgstudio.app.domain.CropAspectMode
 import com.bgstudio.app.domain.CropParams
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.max
 
 enum class EditorTab(val label: String) {
     PRESETS("预设"),
@@ -37,6 +41,7 @@ enum class EditorTab(val label: String) {
 
 data class EditorUiState(
     val isLoadingImage: Boolean = false,
+    val currentHistoryId: String? = null,
     val originalBitmap: Bitmap? = null,
     val upscaledBitmap: Bitmap? = null,
     val activeUpscaleModel: UpscaleModel? = null,
@@ -62,8 +67,15 @@ data class EditorUiState(
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val presetRepository = PresetRepository(application)
+    private val historyRepository = HistoryRepository(application)
 
     val presets: StateFlow<List<WallpaperPreset>> = presetRepository.allPresets.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = BuiltInPresets.all
+    )
+
+    val historyEntries: StateFlow<List<HistoryEntry>> = historyRepository.historyEntries.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList()
@@ -81,15 +93,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val edgeColors = withContext(Dispatchers.Default) {
                         ImageProcessor.extractEdgeColors(bitmap)
                     }
+                    val adj = initialPreset?.adjustments ?: AdjustmentParams()
+                    val crop = CropParams()
+                    val styleLabel = initialPreset?.name ?: "原图"
+                    val historyId = runCatching {
+                        historyRepository.createEntry(
+                            bitmap = bitmap,
+                            adjustments = adj,
+                            crop = crop,
+                            activePresetId = initialPreset?.id,
+                            styleLabel = styleLabel
+                        )
+                    }.getOrNull()
+
                     _uiState.update { old ->
                         old.upscaledBitmap?.recycle()
                         old.originalBitmap?.recycle()
                         EditorUiState(
                             isLoadingImage = false,
+                            currentHistoryId = historyId,
                             originalBitmap = bitmap,
                             edgeColors = edgeColors,
                             selectedTab = if (initialPreset != null) EditorTab.PRESETS else EditorTab.ADJUST,
-                            adjustments = initialPreset?.adjustments ?: AdjustmentParams(),
+                            adjustments = adj,
+                            crop = crop,
                             activePresetId = initialPreset?.id,
                             previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
                         )
@@ -103,6 +130,65 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
+            )
+        }
+    }
+
+    fun loadFromHistory(entry: HistoryEntry) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingImage = true, snackbarMessage = null) }
+            val result = historyRepository.loadEntryBitmap(entry)
+            result.fold(
+                onSuccess = { bitmap ->
+                    val edgeColors = withContext(Dispatchers.Default) {
+                        ImageProcessor.extractEdgeColors(bitmap)
+                    }
+                    _uiState.update { old ->
+                        old.upscaledBitmap?.recycle()
+                        old.originalBitmap?.recycle()
+                        EditorUiState(
+                            isLoadingImage = false,
+                            currentHistoryId = entry.id,
+                            originalBitmap = bitmap,
+                            edgeColors = edgeColors,
+                            selectedTab = EditorTab.ADJUST,
+                            adjustments = entry.adjustments,
+                            crop = entry.crop,
+                            activePresetId = entry.activePresetId,
+                            previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingImage = false,
+                            snackbarMessage = "读取历史记录失败：${err.message ?: "文件已失效"}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteHistoryEntry(entry: HistoryEntry) {
+        viewModelScope.launch {
+            historyRepository.deleteEntry(entry.id)
+        }
+    }
+
+    private fun persistCurrentHistory() {
+        val state = _uiState.value
+        val id = state.currentHistoryId ?: return
+        val styleLabel = presets.value.find { it.id == state.activePresetId }?.name
+            ?: if (state.adjustments.isDefault) "原图" else "自定义调色"
+        viewModelScope.launch {
+            historyRepository.updateEntry(
+                id = id,
+                adjustments = state.adjustments,
+                crop = state.crop,
+                activePresetId = state.activePresetId,
+                styleLabel = styleLabel
             )
         }
     }
@@ -122,10 +208,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val next = modes[(modes.indexOf(state.previewOverlay) + 1) % modes.size]
             state.copy(previewOverlay = next)
         }
-    }
-
-    fun setPreviewOverlay(mode: PreviewOverlayMode) {
-        _uiState.update { it.copy(previewOverlay = mode) }
     }
 
     fun updateAdjustments(transform: (AdjustmentParams) -> AdjustmentParams) {
@@ -177,7 +259,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun rotate90() {
         _uiState.update {
             val next = (it.crop.rotationDegrees + 90) % 360
-            it.copy(crop = it.crop.copy(rotationDegrees = next, offsetX = 0f, offsetY = 0f))
+            it.copy(crop = it.crop.copy(rotationDegrees = next, scale = 1f, offsetX = 0f, offsetY = 0f))
         }
     }
 
@@ -187,12 +269,45 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun updateCropGesture(scaleDelta: Float, panXNorm: Float, panYNorm: Float) {
+    /**
+     * Geometrically clamped pan & zoom so CROP_FILL never reveals black edges.
+     */
+    fun updateCropGesture(
+        scaleDelta: Float,
+        panXNorm: Float,
+        panYNorm: Float,
+        canvasAspectRatio: Float
+    ) {
         _uiState.update { state ->
-            val newScale = (state.crop.scale * scaleDelta).coerceIn(0.6f, 5f)
-            val limit = maxOf(0.5f, (newScale - 1f) * 0.75f + 0.35f)
-            val newX = (state.crop.offsetX + panXNorm).coerceIn(-limit, limit)
-            val newY = (state.crop.offsetY + panYNorm).coerceIn(-limit, limit)
+            val bmp = state.activeBitmap ?: return@update state
+            val orientedW = if (state.crop.rotationDegrees % 180 == 0) bmp.width.toFloat() else bmp.height.toFloat()
+            val orientedH = if (state.crop.rotationDegrees % 180 == 0) bmp.height.toFloat() else bmp.width.toFloat()
+            val imgAspect = if (orientedH > 0f) orientedW / orientedH else canvasAspectRatio
+
+            val minScale = if (state.crop.fillMode == CanvasFillMode.CROP_FILL) 1f else 0.5f
+            val newScale = (state.crop.scale * scaleDelta).coerceIn(minScale, 5f)
+
+            val (maxOffX, maxOffY) = if (state.crop.fillMode == CanvasFillMode.CROP_FILL) {
+                // Compute rendered normalized width/height relative to canvas (1.0 x 1.0)
+                val renderedWNorm = if (imgAspect >= canvasAspectRatio) {
+                    (imgAspect / canvasAspectRatio) * newScale
+                } else {
+                    newScale
+                }
+                val renderedHNorm = if (imgAspect >= canvasAspectRatio) {
+                    newScale
+                } else {
+                    (canvasAspectRatio / imgAspect) * newScale
+                }
+                max(0f, (renderedWNorm - 1f) / 2f) to max(0f, (renderedHNorm - 1f) / 2f)
+            } else {
+                // In blur/gradient extend mode, allow gentle positioning inside the frame
+                val limit = max(0.45f, (newScale - 1f) * 0.6f + 0.45f)
+                limit to limit
+            }
+
+            val newX = (state.crop.offsetX + panXNorm).coerceIn(-maxOffX, maxOffX)
+            val newY = (state.crop.offsetY + panYNorm).coerceIn(-maxOffY, maxOffY)
             state.copy(
                 crop = state.crop.copy(scale = newScale, offsetX = newX, offsetY = newY)
             )
@@ -290,6 +405,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val source = state.activeBitmap ?: return
         if (state.isExporting) return
 
+        persistCurrentHistory()
+
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true) }
             val rendered = runCatching {
@@ -343,6 +460,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val source = state.activeBitmap ?: return
         if (state.isExporting) return
+
+        persistCurrentHistory()
 
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true) }
@@ -398,6 +517,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeEditor() {
+        persistCurrentHistory()
         _uiState.update { old ->
             old.upscaledBitmap?.recycle()
             old.originalBitmap?.recycle()

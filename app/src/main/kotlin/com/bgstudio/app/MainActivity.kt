@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             BGStudioTheme {
                 val state by editorViewModel.uiState.collectAsStateWithLifecycle()
+                val historyEntries by editorViewModel.historyEntries.collectAsStateWithLifecycle()
                 var pendingPreset by remember { mutableStateOf<WallpaperPreset?>(null) }
                 val homeSnackbarHostState = remember { SnackbarHostState() }
 
@@ -101,8 +102,11 @@ class MainActivity : ComponentActivity() {
                     } else {
                         Box(modifier = Modifier.fillMaxSize()) {
                             HomeScreen(
+                                historyEntries = historyEntries,
                                 onPickImage = { launchImagePicker(null) },
-                                onPickImageWithPreset = { preset -> launchImagePicker(preset) }
+                                onPickImageWithPreset = { preset -> launchImagePicker(preset) },
+                                onOpenHistory = { entry -> editorViewModel.loadFromHistory(entry) },
+                                onDeleteHistory = { entry -> editorViewModel.deleteHistoryEntry(entry) }
                             )
                             SnackbarHost(
                                 hostState = homeSnackbarHostState,

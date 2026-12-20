@@ -24,6 +24,7 @@ data class AdjustmentParams(
             blurRadius == 0f
 }
 
+@Serializable
 enum class CropAspectMode(val label: String) {
     DEVICE_SCREEN("本机屏幕"),
     SCROLLABLE_WIDE("宽屏滚动"),
@@ -31,12 +32,14 @@ enum class CropAspectMode(val label: String) {
     FREE("自由比例")
 }
 
+@Serializable
 enum class CanvasFillMode(val label: String) {
     CROP_FILL("裁切填满"),
     BLUR_BACKGROUND("模糊延展"),
     GRADIENT_COLOR("渐变取色")
 }
 
+@Serializable
 data class CropParams(
     val aspectMode: CropAspectMode = CropAspectMode.DEVICE_SCREEN,
     val fillMode: CanvasFillMode = CanvasFillMode.CROP_FILL,
