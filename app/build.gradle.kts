@@ -7,6 +7,7 @@ plugins {
 android {
   namespace = "com.bgstudio.app"
   compileSdk = 36
+  ndkVersion = "29.0.14206865"
   defaultConfig {
     applicationId = "com.bgstudio.app"
     minSdk = 26
