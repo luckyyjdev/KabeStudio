@@ -180,6 +180,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun renameHistoryEntry(entry: HistoryEntry, newName: String) {
+        viewModelScope.launch {
+            historyRepository.renameEntry(entry.id, newName)
+        }
+    }
+
+    fun togglePinHistoryEntry(entry: HistoryEntry) {
+        viewModelScope.launch {
+            historyRepository.togglePinEntry(entry.id)
+        }
+    }
+
+    fun duplicateHistoryEntry(entry: HistoryEntry) {
+        viewModelScope.launch {
+            historyRepository.duplicateEntry(entry)
+        }
+    }
+
     private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.activeBitmap, recycleAfter: List<Bitmap?> = emptyList()) {
         val state = _uiState.value
         val id = state.currentHistoryId

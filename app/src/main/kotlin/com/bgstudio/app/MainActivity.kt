@@ -32,7 +32,14 @@ import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.ui.editor.EditorScreen
 import com.bgstudio.app.ui.editor.EditorViewModel
 import com.bgstudio.app.ui.home.HomeScreen
+import com.bgstudio.app.ui.projects.ProjectsScreen
 import com.bgstudio.app.ui.theme.BGStudioTheme
+
+private enum class RootDestination {
+    HOME,
+    PROJECTS,
+    EDITOR
+}
 
 class MainActivity : ComponentActivity() {
     private val editorViewModel: EditorViewModel by viewModels()
@@ -51,6 +58,7 @@ class MainActivity : ComponentActivity() {
                 val state by editorViewModel.uiState.collectAsStateWithLifecycle()
                 val historyEntries by editorViewModel.historyEntries.collectAsStateWithLifecycle()
                 var pendingPreset by remember { mutableStateOf<WallpaperPreset?>(null) }
+                var showAllProjects by remember { mutableStateOf(false) }
                 val homeSnackbarHostState = remember { SnackbarHostState() }
 
                 val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -80,6 +88,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isInEditor = state.isLoadingImage || state.originalBitmap != null
+                val destination = when {
+                    isInEditor -> RootDestination.EDITOR
+                    showAllProjects -> RootDestination.PROJECTS
+                    else -> RootDestination.HOME
+                }
 
                 LaunchedEffect(state.snackbarMessage, isInEditor) {
                     val msg = state.snackbarMessage
@@ -89,24 +102,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = isInEditor) {
-                    editorViewModel.closeEditor()
+                BackHandler(enabled = destination != RootDestination.HOME) {
+                    when (destination) {
+                        RootDestination.EDITOR -> editorViewModel.closeEditor()
+                        RootDestination.PROJECTS -> showAllProjects = false
+                        RootDestination.HOME -> Unit
+                    }
                 }
 
-                Crossfade(targetState = isInEditor, label = "root_screen") { inEditor ->
-                    if (inEditor) {
-                        EditorScreen(
+                Crossfade(targetState = destination, label = "root_screen") { dest ->
+                    when (dest) {
+                        RootDestination.EDITOR -> EditorScreen(
                             viewModel = editorViewModel,
                             onBack = { editorViewModel.closeEditor() }
                         )
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        RootDestination.PROJECTS -> ProjectsScreen(
+                            projects = historyEntries,
+                            onBack = { showAllProjects = false },
+                            onCreateNew = { launchImagePicker(null) },
+                            onOpenProject = { entry -> editorViewModel.loadFromHistory(entry) },
+                            onRenameProject = { entry, newName ->
+                                editorViewModel.renameHistoryEntry(entry, newName)
+                            },
+                            onTogglePin = { entry -> editorViewModel.togglePinHistoryEntry(entry) },
+                            onDuplicateProject = { entry -> editorViewModel.duplicateHistoryEntry(entry) },
+                            onDeleteProject = { entry -> editorViewModel.deleteHistoryEntry(entry) }
+                        )
+                        RootDestination.HOME -> Box(modifier = Modifier.fillMaxSize()) {
                             HomeScreen(
                                 historyEntries = historyEntries,
                                 onPickImage = { launchImagePicker(null) },
                                 onPickImageWithPreset = { preset -> launchImagePicker(preset) },
                                 onOpenHistory = { entry -> editorViewModel.loadFromHistory(entry) },
-                                onDeleteHistory = { entry -> editorViewModel.deleteHistoryEntry(entry) }
+                                onDeleteHistory = { entry -> editorViewModel.deleteHistoryEntry(entry) },
+                                onOpenAllProjects = { showAllProjects = true }
                             )
                             SnackbarHost(
                                 hostState = homeSnackbarHostState,

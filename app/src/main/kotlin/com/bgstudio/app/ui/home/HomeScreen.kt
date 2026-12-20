@@ -26,11 +26,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -78,7 +80,8 @@ fun HomeScreen(
     onPickImage: () -> Unit,
     onPickImageWithPreset: (WallpaperPreset) -> Unit,
     onOpenHistory: (HistoryEntry) -> Unit,
-    onDeleteHistory: (HistoryEntry) -> Unit
+    onDeleteHistory: (HistoryEntry) -> Unit,
+    onOpenAllProjects: () -> Unit
 ) {
     val scrollState = rememberScrollState()
 
@@ -240,7 +243,7 @@ fun HomeScreen(
                 }
             }
 
-            // Recent Edit History Section
+            // Wallpaper Projects Strip (expandable to full Project Manager)
             if (historyEntries.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(26.dp))
 
@@ -251,24 +254,41 @@ fun HomeScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.History,
+                            imageVector = Icons.Rounded.FolderCopy,
                             contentDescription = null,
                             tint = StudioSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "最近编辑",
+                            text = "我的壁纸工程",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = StudioTextPrimary
                         )
                     }
-                    Text(
-                        text = "点击继续调整",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondary
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(StudioSurfaceElevated)
+                            .border(1.dp, StudioOutline.copy(alpha = 0.5f), CircleShape)
+                            .clickable(onClick = onOpenAllProjects)
+                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "全部工程 (${historyEntries.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "展开全部工程",
+                            tint = StudioPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -277,7 +297,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(end = 4.dp)
                 ) {
-                    items(historyEntries, key = { it.id }) { entry ->
+                    items(historyEntries.take(8), key = { it.id }) { entry ->
                         HistoryCard(
                             entry = entry,
                             onClick = { onOpenHistory(entry) },
@@ -437,6 +457,24 @@ private fun HistoryCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            if (entry.isPinned) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(StudioPrimary.copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "已置顶",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
             // Delete pill
             Box(
                 modifier = Modifier
@@ -473,11 +511,12 @@ private fun HistoryCard(
         }
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(
-                text = "${entry.width}×${entry.height}",
+                text = entry.displayName,
                 style = MaterialTheme.typography.labelSmall,
                 color = StudioTextPrimary,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = timeText,
