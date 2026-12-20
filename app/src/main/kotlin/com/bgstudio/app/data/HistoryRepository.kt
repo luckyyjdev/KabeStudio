@@ -75,18 +75,18 @@ class HistoryRepository(private val context: Context) {
             bitmap.compress(Bitmap.CompressFormat.JPEG, 96, out)
         }
 
-        // Create crisp 400px thumbnail
-        val longest = max(bitmap.width, bitmap.height)
-        val thumbScale = if (longest > 400) 400f / longest else 1f
-        val thumbW = (bitmap.width * thumbScale).roundToInt().coerceAtLeast(64)
-        val thumbH = (bitmap.height * thumbScale).roundToInt().coerceAtLeast(64)
-        val thumb = Bitmap.createScaledBitmap(bitmap, thumbW, thumbH, true)
+        // Render styled thumbnail reflecting current adjustments & crop
+        val thumb = com.bgstudio.app.domain.ImageProcessor.renderStyledThumbnail(
+            source = bitmap,
+            adjustments = adjustments,
+            crop = crop
+        )
         try {
             FileOutputStream(thumbFile).use { out ->
-                thumb.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                thumb.compress(Bitmap.CompressFormat.JPEG, 88, out)
             }
         } finally {
-            if (thumb !== bitmap) thumb.recycle()
+            thumb.recycle()
         }
 
         val entry = HistoryEntry(
@@ -120,15 +120,34 @@ class HistoryRepository(private val context: Context) {
     }
 
     /**
-     * Update parameters of an existing history entry (e.g. when closing editor or exporting).
+     * Update parameters and styled thumbnail of an existing history entry.
      */
     suspend fun updateEntry(
         id: String,
+        sourceBitmap: Bitmap?,
         adjustments: AdjustmentParams,
         crop: CropParams,
         activePresetId: String?,
         styleLabel: String
     ) = withContext(Dispatchers.IO) {
+        val thumbFile = File(historyDir, "${id}_thumb.jpg")
+        if (sourceBitmap != null && !sourceBitmap.isRecycled) {
+            runCatching {
+                val styledThumb = com.bgstudio.app.domain.ImageProcessor.renderStyledThumbnail(
+                    source = sourceBitmap,
+                    adjustments = adjustments,
+                    crop = crop
+                )
+                try {
+                    FileOutputStream(thumbFile).use { out ->
+                        styledThumb.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                } finally {
+                    styledThumb.recycle()
+                }
+            }
+        }
+
         context.historyDataStore.edit { prefs ->
             val existing = prefs[historyKey]?.let {
                 runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())

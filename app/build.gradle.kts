@@ -33,9 +33,27 @@ android {
     }
   }
 
+  signingConfigs {
+    create("release") {
+      val ks = file("bgstudio-release.jks")
+      if (ks.exists()) {
+        storeFile = ks
+        storePassword = "bgstudio_release_pass"
+        keyAlias = "bgstudio"
+        keyPassword = "bgstudio_release_pass"
+      }
+    }
+  }
+
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      signingConfig = if (file("bgstudio-release.jks").exists()) {
+        signingConfigs.getByName("release")
+      } else {
+        signingConfigs.getByName("debug")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

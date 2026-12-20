@@ -138,10 +138,12 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
     const int outputIdx = outputIndexes[0];
 
     jmethodID onProgressMethod = nullptr;
+    jmethodID isCancelledMethod = nullptr;
     if (listener != nullptr) {
         jclass listenerCls = env->GetObjectClass(listener);
         if (listenerCls != nullptr) {
             onProgressMethod = env->GetMethodID(listenerCls, "onProgress", "(F)V");
+            isCancelledMethod = env->GetMethodID(listenerCls, "isCancelled", "()Z");
             env->DeleteLocalRef(listenerCls);
         }
     }
@@ -167,6 +169,15 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
         const int extraBottom = (4 - (tileH % 4)) % 4;
 
         for (int tx = 0; tx < tilesX; ++tx) {
+            if (listener != nullptr && isCancelledMethod != nullptr) {
+                if (env->CallBooleanMethod(listener, isCancelledMethod) == JNI_TRUE) {
+                    LOGI("Upscale cancelled at tile (%d,%d)", tx, ty);
+                    AndroidBitmap_unlockPixels(env, outputBitmap);
+                    AndroidBitmap_unlockPixels(env, inputBitmap);
+                    return -99;
+                }
+            }
+
             const int x0 = tx * safeTileSize;
             const int x1 = std::min(x0 + safeTileSize, inW);
             const int tileW = x1 - x0;

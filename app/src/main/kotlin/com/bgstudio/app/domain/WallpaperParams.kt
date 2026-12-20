@@ -7,7 +7,9 @@ data class AdjustmentParams(
     val brightness: Float = 0f,           // -0.6f .. +0.4f
     val contrast: Float = 1f,             // 0.4f .. 1.6f
     val saturation: Float = 1f,           // 0.0f .. 1.6f
+    val temperature: Float = 0f,          // -0.5f (cool) .. +0.5f (warm)
     val dimAlpha: Float = 0f,             // 0.0f .. 0.85f
+    val vignetteAlpha: Float = 0f,        // 0.0f .. 0.90f
     val topGradientAlpha: Float = 0f,     // 0.0f .. 0.95f
     val topGradientHeight: Float = 0.28f, // 0.1f .. 0.6f
     val bottomGradientAlpha: Float = 0f,  // 0.0f .. 0.95f
@@ -18,7 +20,9 @@ data class AdjustmentParams(
         get() = brightness == 0f &&
             contrast == 1f &&
             saturation == 1f &&
+            temperature == 0f &&
             dimAlpha == 0f &&
+            vignetteAlpha == 0f &&
             topGradientAlpha == 0f &&
             bottomGradientAlpha == 0f &&
             blurRadius == 0f

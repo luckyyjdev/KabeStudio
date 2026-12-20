@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -228,6 +228,14 @@ fun AdjustPanel(
             onReset = { onUpdate { it.copy(dimAlpha = 0f) } }
         )
         StudioSliderRow(
+            label = "四周暗角 (突出中心人物)",
+            value = adjustments.vignetteAlpha,
+            valueRange = 0f..0.90f,
+            displayValue = "${(adjustments.vignetteAlpha * 100).roundToInt()}%",
+            onValueChange = { v -> onUpdate { it.copy(vignetteAlpha = v) } },
+            onReset = { onUpdate { it.copy(vignetteAlpha = 0f) } }
+        )
+        StudioSliderRow(
             label = "亮度",
             value = adjustments.brightness,
             valueRange = -0.55f..0.35f,
@@ -250,6 +258,18 @@ fun AdjustPanel(
             displayValue = "${(adjustments.saturation * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(saturation = v) } },
             onReset = { onUpdate { it.copy(saturation = 1f) } }
+        )
+        StudioSliderRow(
+            label = "色温 (冷 ← → 暖)",
+            value = adjustments.temperature,
+            valueRange = -0.5f..0.5f,
+            displayValue = when {
+                adjustments.temperature > 0.02f -> "暖 +${(adjustments.temperature * 100).roundToInt()}"
+                adjustments.temperature < -0.02f -> "冷 ${(adjustments.temperature * 100).roundToInt()}"
+                else -> "标准"
+            },
+            onValueChange = { v -> onUpdate { it.copy(temperature = v) } },
+            onReset = { onUpdate { it.copy(temperature = 0f) } }
         )
         StudioSliderRow(
             label = "顶部渐变压暗 (时间/状态栏)",
@@ -431,7 +451,7 @@ fun CropPanel(
                         .clip(CircleShape)
                         .background(StudioSurfaceElevated)
                 ) {
-                    Icon(Icons.Rounded.RotateRight, "旋转", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.RotateRight, "旋转", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onFlipHorizontal,
@@ -462,11 +482,13 @@ fun UpscalePanel(
     activeModel: UpscaleModel?,
     sourceResolution: String,
     upscaledResolution: String?,
+    telemetry: String?,
     isUpscaling: Boolean,
     progress: Float,
     showCompare: Boolean,
     onSelectModel: (UpscaleModel) -> Unit,
     onRunUpscale: () -> Unit,
+    onCancelUpscale: () -> Unit,
     onToggleCompare: () -> Unit,
     onClearUpscaled: () -> Unit
 ) {
@@ -481,12 +503,21 @@ fun UpscalePanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "本地 AI 动漫超分 (ncnn + Vulkan)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = StudioTextPrimary
-            )
+            Column {
+                Text(
+                    text = "本地 AI 动漫超分",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StudioTextPrimary
+                )
+                if (telemetry != null) {
+                    Text(
+                        text = telemetry,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioSecondary
+                    )
+                }
+            }
             Text(
                 text = if (upscaledResolution != null) "$sourceResolution → $upscaledResolution" else sourceResolution,
                 style = MaterialTheme.typography.labelSmall,
@@ -545,31 +576,48 @@ fun UpscalePanel(
         }
 
         if (isUpscaling) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "正在使用 ${selectedModel.displayName} 离线推理中...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioPrimary
-                    )
-                    Text(
-                        text = "${(progress * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextPrimary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "正在使用 ${selectedModel.displayName} 离线推理...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioPrimary
+                        )
+                        Text(
+                            text = "${(progress * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioTextPrimary
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0.02f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = StudioPrimary,
+                        trackColor = StudioSurfaceHigh
                     )
                 }
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0.02f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = StudioPrimary,
-                    trackColor = StudioSurfaceHigh
-                )
+                OutlinedButton(
+                    onClick = onCancelUpscale,
+                    modifier = Modifier.height(36.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("取消", fontSize = 12.sp, color = StudioTextPrimary)
+                }
             }
         } else {
             Row(

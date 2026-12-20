@@ -4,17 +4,26 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import com.bgstudio.app.domain.UpscaleModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 interface UpscaleProgressListener {
     fun onProgress(progress: Float)
+    fun isCancelled(): Boolean
 }
+
+data class UpscaleResult(
+    val bitmap: Bitmap,
+    val usedVulkan: Boolean,
+    val elapsedMs: Long
+)
 
 object AnimeUpscaler {
     private val nativeLoaded = AtomicBoolean(false)
-    private val gpuInstanceCreated = AtomicBoolean(false)
+    private val gpuInitialized = AtomicBoolean(false)
+    private val gpuAvailable = AtomicBoolean(false)
 
     init {
         try {
@@ -47,14 +56,16 @@ object AnimeUpscaler {
         context: Context,
         source: Bitmap,
         model: UpscaleModel,
+        cancelFlag: AtomicBoolean,
         onProgress: (Float) -> Unit
-    ): Result<Bitmap> = withContext(Dispatchers.Default) {
+    ): Result<UpscaleResult> = withContext(Dispatchers.Default) {
         runCatching {
             if (!nativeLoaded.get()) {
                 error("本地超分引擎未能加载（当前设备架构不支持）")
             }
 
-            // Guard against extreme output sizes (> 4608px) that would OOM Android Bitmap allocation
+            val startMs = System.currentTimeMillis()
+
             val maxOutSide = 4608
             val safeInput = if (source.width * model.scale > maxOutSide || source.height * model.scale > maxOutSide) {
                 val factor = maxOutSide.toFloat() / maxOf(source.width * model.scale, source.height * model.scale)
@@ -74,18 +85,19 @@ object AnimeUpscaler {
                 val outH = safeInput.height * model.scale
                 val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
 
-                val useVulkan = if (!gpuInstanceCreated.get()) {
+                if (!gpuInitialized.get()) {
                     val ok = nativeInitGpu()
-                    gpuInstanceCreated.set(ok)
-                    ok
-                } else {
-                    true
+                    gpuAvailable.set(ok)
+                    gpuInitialized.set(true)
                 }
+                val useVulkan = gpuAvailable.get()
 
                 val listener = object : UpscaleProgressListener {
                     override fun onProgress(progress: Float) {
                         onProgress(progress.coerceIn(0f, 1f))
                     }
+
+                    override fun isCancelled(): Boolean = cancelFlag.get()
                 }
 
                 val code = nativeUpscaleBitmap(
@@ -101,13 +113,22 @@ object AnimeUpscaler {
                     listener = listener
                 )
 
+                if (code == -99) {
+                    output.recycle()
+                    throw CancellationException("已取消超分")
+                }
                 if (code != 0) {
                     output.recycle()
                     error("AI 超分推理失败 (错误码: $code)")
                 }
 
                 onProgress(1f)
-                output
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                UpscaleResult(
+                    bitmap = output,
+                    usedVulkan = useVulkan,
+                    elapsedMs = elapsed
+                )
             } finally {
                 if (safeInput !== source) {
                     safeInput.recycle()

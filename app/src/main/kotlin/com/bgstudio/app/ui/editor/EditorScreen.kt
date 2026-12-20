@@ -1,5 +1,7 @@
 package com.bgstudio.app.ui.editor
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -49,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +62,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -90,6 +95,7 @@ import com.bgstudio.app.ui.theme.StudioSurface
 import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -111,6 +117,22 @@ fun EditorScreen(
     var showExportSheet by remember { mutableStateOf(false) }
     var isHoldingOriginal by remember { mutableStateOf(false) }
     var splitFraction by remember { mutableFloatStateOf(0.5f) }
+    var lastTransformTime by remember { mutableLongStateOf(0L) }
+    var showGrid by remember { mutableStateOf(false) }
+
+    val gridAlpha by animateFloatAsState(
+        targetValue = if (showGrid) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "grid_alpha"
+    )
+
+    LaunchedEffect(lastTransformTime) {
+        if (lastTransformTime > 0L) {
+            showGrid = true
+            delay(450L)
+            showGrid = false
+        }
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -173,6 +195,30 @@ fun EditorScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Dedicated Hold-to-Compare Original button
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (isHoldingOriginal) StudioPrimary.copy(alpha = 0.25f) else Color.Transparent)
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onPress = {
+                                        isHoldingOriginal = true
+                                        tryAwaitRelease()
+                                        isHoldingOriginal = false
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Compare,
+                            contentDescription = "按住对比原图",
+                            tint = if (isHoldingOriginal) StudioPrimary else StudioTextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     IconButton(onClick = { viewModel.resetAll() }) {
                         Icon(
                             imageVector = Icons.Rounded.RestartAlt,
@@ -245,6 +291,7 @@ fun EditorScreen(
                             .pointerInput(targetRatio) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     if (size.width > 0 && size.height > 0) {
+                                        lastTransformTime = System.currentTimeMillis()
                                         viewModel.updateCropGesture(
                                             scaleDelta = zoom,
                                             panXNorm = pan.x / size.width.toFloat(),
@@ -256,10 +303,8 @@ fun EditorScreen(
                             }
                             .pointerInput(Unit) {
                                 detectTapGestures(
-                                    onPress = {
-                                        isHoldingOriginal = true
-                                        tryAwaitRelease()
-                                        isHoldingOriginal = false
+                                    onDoubleTap = {
+                                        viewModel.resetCropPosition()
                                     }
                                 )
                             }
@@ -351,7 +396,7 @@ fun EditorScreen(
                             )
                         }
 
-                        // Dim Overlay + Top/Bottom Gradients
+                        // Dim Overlay + Vignette + Top/Bottom Gradients
                         if (!isHoldingOriginal) {
                             if (state.adjustments.dimAlpha > 0.005f) {
                                 Box(
@@ -359,6 +404,20 @@ fun EditorScreen(
                                         .fillMaxSize()
                                         .background(Color.Black.copy(alpha = state.adjustments.dimAlpha))
                                 )
+                            }
+                            if (state.adjustments.vignetteAlpha > 0.005f) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val radius = max(size.width, size.height) * 0.72f
+                                    drawRect(
+                                        brush = Brush.radialGradient(
+                                            0f to Color.Transparent,
+                                            0.42f to Color.Transparent,
+                                            1f to Color.Black.copy(alpha = state.adjustments.vignetteAlpha),
+                                            center = center,
+                                            radius = radius
+                                        )
+                                    )
+                                }
                             }
                             if (state.adjustments.topGradientAlpha > 0.005f) {
                                 Box(
@@ -391,6 +450,20 @@ fun EditorScreen(
                                             )
                                         )
                                 )
+                            }
+                        }
+
+                        // Rule-of-Thirds Composition Grid (fades in while dragging/zooming)
+                        if (gridAlpha > 0.01f) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val lineColor = Color.White.copy(alpha = 0.45f * gridAlpha)
+                                val strokePx = 1.dp.toPx()
+                                val w = size.width
+                                val h = size.height
+                                drawLine(lineColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokePx)
+                                drawLine(lineColor, Offset(w * 2f / 3f, 0f), Offset(w * 2f / 3f, h), strokePx)
+                                drawLine(lineColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokePx)
+                                drawLine(lineColor, Offset(0f, h * 2f / 3f), Offset(w, h * 2f / 3f), strokePx)
                             }
                         }
 
@@ -526,11 +599,13 @@ fun EditorScreen(
                             activeModel = state.activeUpscaleModel,
                             sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
                             upscaledResolution = up?.let { "${it.width}×${it.height}" },
+                            telemetry = state.upscaleTelemetry,
                             isUpscaling = state.isUpscaling,
                             progress = state.upscaleProgress,
                             showCompare = state.showUpscaleCompare,
                             onSelectModel = { viewModel.selectUpscaleModel(it) },
                             onRunUpscale = { viewModel.runUpscale() },
+                            onCancelUpscale = { viewModel.cancelUpscale() },
                             onToggleCompare = { viewModel.toggleUpscaleCompare() },
                             onClearUpscaled = { viewModel.clearUpscaled() }
                         )

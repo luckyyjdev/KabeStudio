@@ -400,7 +400,11 @@ private fun HistoryCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val thumbBitmap = produceState<ImageBitmap?>(initialValue = null, key1 = entry.thumbPath) {
+    val thumbBitmap = produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = entry.thumbPath,
+        key2 = entry.updatedAt
+    ) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 BitmapFactory.decodeFile(entry.thumbPath)?.asImageBitmap()

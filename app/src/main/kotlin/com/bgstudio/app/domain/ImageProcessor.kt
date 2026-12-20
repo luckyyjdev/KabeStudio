@@ -8,6 +8,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,13 +20,26 @@ import kotlin.math.roundToInt
 object ImageProcessor {
 
     /**
-     * Build an Android ColorMatrix for brightness, contrast, and saturation.
+     * Build an Android ColorMatrix for brightness, contrast, saturation, and color temperature.
      * Matches Compose ColorFilter.colorMatrix(ComposeColorMatrix(values)).
      */
     fun buildColorMatrixValues(adjustments: AdjustmentParams): FloatArray {
         val satMatrix = ColorMatrix().apply {
             setSaturation(adjustments.saturation)
         }
+
+        val t = adjustments.temperature.coerceIn(-0.5f, 0.5f)
+        val rGain = (1f + t * 0.28f).coerceAtLeast(0.5f)
+        val gGain = (1f + t * 0.04f).coerceAtLeast(0.5f)
+        val bGain = (1f - t * 0.30f).coerceAtLeast(0.5f)
+        val tempMatrix = ColorMatrix(
+            floatArrayOf(
+                rGain, 0f, 0f, 0f, 0f,
+                0f, gGain, 0f, 0f, 0f,
+                0f, 0f, bGain, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
 
         val c = adjustments.contrast
         val translate = (-0.5f * c + 0.5f) * 255f + adjustments.brightness * 255f
@@ -40,6 +54,7 @@ object ImageProcessor {
 
         val combined = ColorMatrix()
         combined.postConcat(satMatrix)
+        combined.postConcat(tempMatrix)
         combined.postConcat(bcMatrix)
         return combined.array
     }
@@ -231,6 +246,23 @@ object ImageProcessor {
                 canvas.drawColor(Color.argb(alpha, 0, 0, 0))
             }
 
+            // 4.5 Vignette (radial edge darkening)
+            if (adjustments.vignetteAlpha > 0.005f) {
+                val vAlpha = (adjustments.vignetteAlpha.coerceIn(0f, 0.95f) * 255).roundToInt()
+                val radius = max(outWidth, outHeight) * 0.72f
+                val vigPaint = Paint().apply {
+                    shader = RadialGradient(
+                        outWidth / 2f,
+                        outHeight / 2f,
+                        radius,
+                        intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(vAlpha, 0, 0, 0)),
+                        floatArrayOf(0f, 0.42f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, outWidth.toFloat(), outHeight.toFloat(), vigPaint)
+            }
+
             // 5. Top gradient dim
             if (adjustments.topGradientAlpha > 0.005f) {
                 val topAlpha = (adjustments.topGradientAlpha.coerceIn(0f, 1f) * 255).roundToInt()
@@ -267,6 +299,97 @@ object ImageProcessor {
             if (oriented !== source) {
                 oriented.recycle()
             }
+        }
+    }
+
+    /**
+     * Fast styled thumbnail renderer for Recent History cards (approx 360px portrait).
+     */
+    suspend fun renderStyledThumbnail(
+        source: Bitmap,
+        adjustments: AdjustmentParams,
+        crop: CropParams
+    ): Bitmap = withContext(Dispatchers.Default) {
+        val oriented = transformOrientation(source, crop.rotationDegrees, crop.flipHorizontal)
+        try {
+            val outW = 300
+            val outH = 380
+            val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(output)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+            canvas.drawColor(Color.BLACK)
+
+            val baseScale = when (crop.fillMode) {
+                CanvasFillMode.CROP_FILL -> max(
+                    outW.toFloat() / oriented.width,
+                    outH.toFloat() / oriented.height
+                )
+                CanvasFillMode.BLUR_BACKGROUND, CanvasFillMode.GRADIENT_COLOR -> min(
+                    outW.toFloat() / oriented.width,
+                    outH.toFloat() / oriented.height
+                )
+            }
+            val finalScale = baseScale * crop.scale
+            val imgMatrix = Matrix().apply {
+                postTranslate(-oriented.width / 2f, -oriented.height / 2f)
+                postScale(finalScale, finalScale)
+                postTranslate(
+                    outW / 2f + crop.offsetX * outW,
+                    outH / 2f + crop.offsetY * outH
+                )
+            }
+            val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(buildColorMatrixValues(adjustments))
+            }
+            canvas.drawBitmap(oriented, imgMatrix, fgPaint)
+
+            if (adjustments.blurRadius >= 0.5f) {
+                val scaledRadius = (adjustments.blurRadius * 0.45f).roundToInt().coerceIn(1, 18)
+                stackBlurInPlace(output, scaledRadius)
+            }
+            if (adjustments.dimAlpha > 0.005f) {
+                canvas.drawColor(Color.argb((adjustments.dimAlpha * 255).roundToInt(), 0, 0, 0))
+            }
+            if (adjustments.vignetteAlpha > 0.005f) {
+                val vAlpha = (adjustments.vignetteAlpha * 255).roundToInt()
+                val vigPaint = Paint().apply {
+                    shader = RadialGradient(
+                        outW / 2f, outH / 2f, max(outW, outH) * 0.72f,
+                        intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(vAlpha, 0, 0, 0)),
+                        floatArrayOf(0f, 0.42f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), vigPaint)
+            }
+            if (adjustments.topGradientAlpha > 0.005f) {
+                val gradH = outH * adjustments.topGradientHeight.coerceIn(0.05f, 0.8f)
+                val topPaint = Paint().apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, gradH,
+                        Color.argb((adjustments.topGradientAlpha * 255).roundToInt(), 0, 0, 0),
+                        Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, outW.toFloat(), gradH, topPaint)
+            }
+            if (adjustments.bottomGradientAlpha > 0.005f) {
+                val gradH = outH * adjustments.bottomGradientHeight.coerceIn(0.05f, 0.8f)
+                val yStart = outH - gradH
+                val botPaint = Paint().apply {
+                    shader = LinearGradient(
+                        0f, yStart, 0f, outH.toFloat(),
+                        Color.TRANSPARENT,
+                        Color.argb((adjustments.bottomGradientAlpha * 255).roundToInt(), 0, 0, 0),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, yStart, outW.toFloat(), outH.toFloat(), botPaint)
+            }
+            output
+        } finally {
+            if (oriented !== source) oriented.recycle()
         }
     }
 

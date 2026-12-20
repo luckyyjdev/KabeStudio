@@ -54,6 +54,7 @@ data class EditorUiState(
     val selectedUpscaleModel: UpscaleModel = UpscaleModel.REAL_ESRGAN_ANIME_2X,
     val isUpscaling: Boolean = false,
     val upscaleProgress: Float = 0f,
+    val upscaleTelemetry: String? = null,
     val showUpscaleCompare: Boolean = false,
     val isExporting: Boolean = false,
     val snackbarMessage: String? = null
@@ -83,6 +84,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
+
+    private var upscaleCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun loadImage(uri: Uri, initialPreset: WallpaperPreset? = null) {
         viewModelScope.launch {
@@ -177,19 +180,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun persistCurrentHistory() {
+    private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.activeBitmap, recycleAfter: List<Bitmap?> = emptyList()) {
         val state = _uiState.value
-        val id = state.currentHistoryId ?: return
+        val id = state.currentHistoryId
         val styleLabel = presets.value.find { it.id == state.activePresetId }?.name
             ?: if (state.adjustments.isDefault) "原图" else "自定义调色"
         viewModelScope.launch {
-            historyRepository.updateEntry(
-                id = id,
-                adjustments = state.adjustments,
-                crop = state.crop,
-                activePresetId = state.activePresetId,
-                styleLabel = styleLabel
-            )
+            if (id != null) {
+                historyRepository.updateEntry(
+                    id = id,
+                    sourceBitmap = bitmapSnapshot,
+                    adjustments = state.adjustments,
+                    crop = state.crop,
+                    activePresetId = state.activePresetId,
+                    styleLabel = styleLabel
+                )
+            }
+            recycleAfter.forEach { it?.recycle() }
         }
     }
 
@@ -314,6 +321,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun resetCropPosition() {
+        _uiState.update {
+            it.copy(
+                crop = it.crop.copy(scale = 1f, offsetX = 0f, offsetY = 0f),
+                snackbarMessage = "已居中复位"
+            )
+        }
+    }
+
     fun resetCrop() {
         _uiState.update { it.copy(crop = CropParams()) }
     }
@@ -339,6 +355,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (state.isUpscaling) return
 
         val model = state.selectedUpscaleModel
+        upscaleCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        val currentFlag = upscaleCancelFlag
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -351,35 +370,45 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 context = getApplication(),
                 source = source,
                 model = model,
+                cancelFlag = currentFlag,
                 onProgress = { p ->
                     _uiState.update { it.copy(upscaleProgress = p) }
                 }
             )
             result.fold(
-                onSuccess = { upscaled ->
+                onSuccess = { res ->
+                    val accel = if (res.usedVulkan) "Vulkan GPU" else "CPU 多核"
+                    val sec = String.format(java.util.Locale.US, "%.1fs", res.elapsedMs / 1000f)
+                    val telemetry = "$accel · $sec"
                     _uiState.update { old ->
                         old.upscaledBitmap?.recycle()
                         old.copy(
-                            upscaledBitmap = upscaled,
+                            upscaledBitmap = res.bitmap,
                             activeUpscaleModel = model,
                             isUpscaling = false,
                             upscaleProgress = 1f,
+                            upscaleTelemetry = telemetry,
                             showUpscaleCompare = true,
-                            snackbarMessage = "超分完成：${upscaled.width} × ${upscaled.height}"
+                            snackbarMessage = "超分完成：${res.bitmap.width}×${res.bitmap.height} ($telemetry)"
                         )
                     }
                 },
                 onFailure = { err ->
+                    val isCancelled = err is kotlinx.coroutines.CancellationException
                     _uiState.update {
                         it.copy(
                             isUpscaling = false,
                             upscaleProgress = 0f,
-                            snackbarMessage = err.message ?: "超分失败"
+                            snackbarMessage = if (isCancelled) "已取消超分" else (err.message ?: "超分失败")
                         )
                     }
                 }
             )
         }
+    }
+
+    fun cancelUpscale() {
+        upscaleCancelFlag.set(true)
     }
 
     fun clearUpscaled() {
@@ -388,6 +417,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             old.copy(
                 upscaledBitmap = null,
                 activeUpscaleModel = null,
+                upscaleTelemetry = null,
                 showUpscaleCompare = false,
                 snackbarMessage = "已恢复原始分辨率"
             )
@@ -517,12 +547,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeEditor() {
-        persistCurrentHistory()
-        _uiState.update { old ->
-            old.upscaledBitmap?.recycle()
-            old.originalBitmap?.recycle()
-            EditorUiState()
-        }
+        upscaleCancelFlag.set(true)
+        val old = _uiState.value
+        val toRecycle = listOfNotNull(old.upscaledBitmap, old.originalBitmap).distinct()
+        persistCurrentHistory(bitmapSnapshot = old.activeBitmap, recycleAfter = toRecycle)
+        _uiState.value = EditorUiState()
     }
 
     override fun onCleared() {
