@@ -63,16 +63,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -323,7 +328,7 @@ fun EditorScreen(
                             )
                         }
 
-                        // Background extension layer
+                        // Seamless Background Extension Layer (Mirror Blur or Atmosphere Fade)
                         if (state.crop.fillMode == CanvasFillMode.GRADIENT_COLOR) {
                             Box(
                                 modifier = Modifier
@@ -338,18 +343,13 @@ fun EditorScreen(
                                     )
                             )
                         } else if (state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND) {
-                            Image(
-                                bitmap = activeImageBitmap,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
+                            MirrorBlurredBackgroundLayer(
+                                bitmap = activeBitmap,
+                                crop = state.crop,
+                                colorFilter = colorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .blur(26.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.25f))
                             )
                         }
 
@@ -698,8 +698,56 @@ fun EditorScreen(
 }
 
 /**
+ * Seamless mirror-reflected background aligned 1:1 with the foreground image rect.
+ */
+@Composable
+private fun MirrorBlurredBackgroundLayer(
+    bitmap: android.graphics.Bitmap,
+    crop: CropParams,
+    colorFilter: ColorFilter?,
+    modifier: Modifier = Modifier
+) {
+    val androidPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG) }
+    val androidMatrix = remember { android.graphics.Matrix() }
+
+    Canvas(modifier = modifier) {
+        val cw = size.width
+        val ch = size.height
+        val iw = bitmap.width.toFloat()
+        val ih = bitmap.height.toFloat()
+        if (cw <= 0f || ch <= 0f || iw <= 0f || ih <= 0f) return@Canvas
+
+        val isRotated90 = crop.rotationDegrees % 180 != 0
+        val orientedW = if (isRotated90) ih else iw
+        val orientedH = if (isRotated90) iw else ih
+        val finalScale = min(cw / orientedW, ch / orientedH) * crop.scale
+
+        androidMatrix.reset()
+        androidMatrix.postTranslate(-iw / 2f, -ih / 2f)
+        if (crop.flipHorizontal) androidMatrix.postScale(-1f, 1f)
+        if (crop.rotationDegrees % 360 != 0) androidMatrix.postRotate(crop.rotationDegrees.toFloat())
+        androidMatrix.postScale(finalScale, finalScale)
+        androidMatrix.postTranslate(cw / 2f + crop.offsetX * cw, ch / 2f + crop.offsetY * ch)
+
+        val shader = android.graphics.BitmapShader(
+            bitmap,
+            android.graphics.Shader.TileMode.MIRROR,
+            android.graphics.Shader.TileMode.MIRROR
+        )
+        shader.setLocalMatrix(androidMatrix)
+        androidPaint.shader = shader
+        androidPaint.colorFilter = null
+
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, cw, ch, androidPaint)
+        }
+    }
+}
+
+/**
  * Renders the full unclipped source bitmap with exact scale, pan, rotation, and flip.
- * Matches ImageProcessor.renderFinalWallpaper 1:1 so panning reveals the entire image without black edges.
+ * When extending canvas (Mirror Blur / Atmosphere Fade), applies wide 15% edge feathering (DstIn)
+ * so there are zero harsh rectangular seams.
  */
 @Composable
 private fun WallpaperCanvasLayer(
@@ -708,7 +756,14 @@ private fun WallpaperCanvasLayer(
     colorFilter: ColorFilter?,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
+    val needsFeather = crop.fillMode != CanvasFillMode.CROP_FILL
+    val layerModifier = if (needsFeather) {
+        modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    } else {
+        modifier
+    }
+
+    Canvas(modifier = layerModifier) {
         val cw = size.width
         val ch = size.height
         val iw = imageBitmap.width.toFloat()
@@ -727,17 +782,16 @@ private fun WallpaperCanvasLayer(
 
         val drawW = (iw * finalScale).roundToInt().coerceAtLeast(1)
         val drawH = (ih * finalScale).roundToInt().coerceAtLeast(1)
+        val centerX = cw / 2f + crop.offsetX * cw
+        val centerY = ch / 2f + crop.offsetY * ch
 
         withTransform({
-            translate(
-                left = cw / 2f + crop.offsetX * cw,
-                top = ch / 2f + crop.offsetY * ch
-            )
+            translate(left = centerX, top = centerY)
             if (crop.rotationDegrees % 360 != 0) {
-                rotate(degrees = crop.rotationDegrees.toFloat(), pivot = androidx.compose.ui.geometry.Offset.Zero)
+                rotate(degrees = crop.rotationDegrees.toFloat(), pivot = Offset.Zero)
             }
             if (crop.flipHorizontal) {
-                scale(scaleX = -1f, scaleY = 1f, pivot = androidx.compose.ui.geometry.Offset.Zero)
+                scale(scaleX = -1f, scaleY = 1f, pivot = Offset.Zero)
             }
         }) {
             drawImage(
@@ -747,6 +801,58 @@ private fun WallpaperCanvasLayer(
                 colorFilter = colorFilter,
                 filterQuality = FilterQuality.Medium
             )
+        }
+
+        // Apply wide feathered alpha fade along any exposed edges of the foreground image
+        if (needsFeather) {
+            val fgW = orientedW * finalScale
+            val fgH = orientedH * finalScale
+            val fgLeft = centerX - fgW / 2f
+            val fgTop = centerY - fgH / 2f
+            val fgRight = centerX + fgW / 2f
+            val fgBottom = centerY + fgH / 2f
+
+            val needTop = fgTop > 2f
+            val needBottom = fgBottom < ch - 2f
+            if ((needTop || needBottom) && fgH > 4f) {
+                val feather = (fgH * 0.15f).coerceAtLeast(16f)
+                val topStop = if (needTop) (feather / fgH).coerceIn(0.02f, 0.35f) else 0f
+                val botStop = if (needBottom) (1f - feather / fgH).coerceIn(0.65f, 0.98f) else 1f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to if (needTop) Color.Transparent else Color.Black,
+                        topStop to Color.Black,
+                        botStop to Color.Black,
+                        1f to if (needBottom) Color.Transparent else Color.Black,
+                        startY = fgTop,
+                        endY = fgBottom
+                    ),
+                    topLeft = Offset(fgLeft - 2f, fgTop - 2f),
+                    size = Size(fgW + 4f, fgH + 4f),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+
+            val needLeft = fgLeft > 2f
+            val needRight = fgRight < cw - 2f
+            if ((needLeft || needRight) && fgW > 4f) {
+                val feather = (fgW * 0.15f).coerceAtLeast(16f)
+                val leftStop = if (needLeft) (feather / fgW).coerceIn(0.02f, 0.35f) else 0f
+                val rightStop = if (needRight) (1f - feather / fgW).coerceIn(0.65f, 0.98f) else 1f
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0f to if (needLeft) Color.Transparent else Color.Black,
+                        leftStop to Color.Black,
+                        rightStop to Color.Black,
+                        1f to if (needRight) Color.Transparent else Color.Black,
+                        startX = fgLeft,
+                        endX = fgRight
+                    ),
+                    topLeft = Offset(fgLeft - 2f, fgTop - 2f),
+                    size = Size(fgW + 4f, fgH + 4f),
+                    blendMode = BlendMode.DstIn
+                )
+            }
         }
     }
 }

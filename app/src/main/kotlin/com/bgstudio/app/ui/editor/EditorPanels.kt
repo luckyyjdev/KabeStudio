@@ -414,13 +414,18 @@ fun CropPanel(
             }
         }
 
-        // Fill mode + Transform buttons
+        // Row 2: Canvas Extension Mode (clean dedicated row, zero overlap)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "延展模式",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CanvasFillMode.entries.forEach { fill ->
                     val selected = crop.fillMode == fill
                     Box(
@@ -429,49 +434,76 @@ fun CropPanel(
                             .background(if (selected) StudioPrimaryContainer else StudioSurfaceElevated)
                             .border(
                                 1.dp,
-                                if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.4f),
+                                if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.45f),
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable { onFillModeChange(fill) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = fill.label,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selected) StudioTextPrimary else StudioTextSecondary
                         )
                     }
                 }
             }
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(
-                    onClick = onRotate90,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(StudioSurfaceElevated)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.RotateRight, "旋转", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
-                }
-                IconButton(
-                    onClick = onFlipHorizontal,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (crop.flipHorizontal) StudioPrimaryContainer else StudioSurfaceElevated)
-                ) {
-                    Icon(Icons.Rounded.Flip, "镜像", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
-                }
-                IconButton(
-                    onClick = onResetCrop,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(StudioSurfaceElevated)
-                ) {
-                    Icon(Icons.Rounded.Refresh, "重置构图", tint = StudioTextSecondary, modifier = Modifier.size(18.dp))
-                }
+        // Row 3: Transform Controls (evenly spaced, crisp icon + label pills)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioSurfaceElevated)
+                    .border(1.dp, StudioOutline.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .clickable(onClick = onRotate90)
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.RotateRight, null, tint = StudioTextPrimary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("旋转 90°", fontSize = 12.sp, color = StudioTextPrimary)
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (crop.flipHorizontal) StudioPrimaryContainer else StudioSurfaceElevated)
+                    .border(
+                        1.dp,
+                        if (crop.flipHorizontal) StudioPrimary else StudioOutline.copy(alpha = 0.4f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable(onClick = onFlipHorizontal)
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Flip, null, tint = StudioTextPrimary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("水平镜像", fontSize = 12.sp, color = StudioTextPrimary)
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioSurfaceElevated)
+                    .border(1.dp, StudioOutline.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .clickable(onClick = onResetCrop)
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Refresh, null, tint = StudioTextSecondary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("重置构图", fontSize = 12.sp, color = StudioTextSecondary)
             }
         }
     }

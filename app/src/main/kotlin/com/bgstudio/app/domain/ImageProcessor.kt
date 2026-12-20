@@ -1,6 +1,7 @@
 package com.bgstudio.app.domain
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -8,7 +9,10 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -93,9 +97,9 @@ object ImageProcessor {
             }
             if (count == 0L) return Color.BLACK
             return Color.rgb(
-                ((r / count) * 0.85f).roundToInt().coerceIn(0, 255),
-                ((g / count) * 0.85f).roundToInt().coerceIn(0, 255),
-                ((b / count) * 0.85f).roundToInt().coerceIn(0, 255)
+                (r / count).toInt().coerceIn(0, 255),
+                (g / count).toInt().coerceIn(0, 255),
+                (b / count).toInt().coerceIn(0, 255)
             )
         }
 
@@ -166,48 +170,9 @@ object ImageProcessor {
             val output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(output)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val colorFilter = ColorMatrixColorFilter(buildColorMatrixValues(adjustments))
 
-            // 1. Background fill when using BLUR_BACKGROUND or GRADIENT_COLOR
-            when (crop.fillMode) {
-                CanvasFillMode.CROP_FILL -> {
-                    canvas.drawColor(Color.BLACK)
-                }
-                CanvasFillMode.GRADIENT_COLOR -> {
-                    val (topColor, bottomColor) = extractEdgeColors(oriented)
-                    val bgPaint = Paint().apply {
-                        shader = LinearGradient(
-                            0f, 0f, 0f, outHeight.toFloat(),
-                            topColor, bottomColor, Shader.TileMode.CLAMP
-                        )
-                    }
-                    canvas.drawRect(0f, 0f, outWidth.toFloat(), outHeight.toFloat(), bgPaint)
-                }
-                CanvasFillMode.BLUR_BACKGROUND -> {
-                    // Downscale -> strong blur -> draw cover
-                    val smallW = 160
-                    val smallH = max(160, (smallW / targetRatio).roundToInt())
-                    val smallBg = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
-                    val bgCanvas = Canvas(smallBg)
-                    val bgScale = max(
-                        smallW.toFloat() / oriented.width,
-                        smallH.toFloat() / oriented.height
-                    )
-                    val bgMatrix = Matrix().apply {
-                        postTranslate(-oriented.width / 2f, -oriented.height / 2f)
-                        postScale(bgScale, bgScale)
-                        postTranslate(smallW / 2f, smallH / 2f)
-                    }
-                    bgCanvas.drawBitmap(oriented, bgMatrix, paint)
-                    stackBlurInPlace(smallBg, 18)
-                    val dstRect = android.graphics.Rect(0, 0, outWidth, outHeight)
-                    canvas.drawBitmap(smallBg, null, dstRect, paint)
-                    smallBg.recycle()
-                    // Slight dim on extended blurred background so foreground pops
-                    canvas.drawColor(Color.argb(60, 0, 0, 0))
-                }
-            }
-
-            // 2. Draw main image with crop scale & pan
+            // Compute main image placement matrix
             val baseScale = when (crop.fillMode) {
                 CanvasFillMode.CROP_FILL -> max(
                     outWidth.toFloat() / oriented.width,
@@ -227,11 +192,105 @@ object ImageProcessor {
                     outHeight / 2f + crop.offsetY * outHeight
                 )
             }
+            val fgRect = RectF(0f, 0f, oriented.width.toFloat(), oriented.height.toFloat())
+            imgMatrix.mapRect(fgRect)
 
-            val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = ColorMatrixColorFilter(buildColorMatrixValues(adjustments))
+            // 1. Background extension layer (seamless mirror blur or true-edge atmosphere gradient)
+            when (crop.fillMode) {
+                CanvasFillMode.CROP_FILL -> {
+                    canvas.drawColor(Color.BLACK)
+                }
+                CanvasFillMode.GRADIENT_COLOR -> {
+                    val (topColor, bottomColor) = extractEdgeColors(oriented)
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f, fgRect.top.coerceAtLeast(0f),
+                            0f, fgRect.bottom.coerceAtMost(outHeight.toFloat()),
+                            topColor, bottomColor, Shader.TileMode.CLAMP
+                        )
+                        this.colorFilter = colorFilter
+                    }
+                    canvas.drawRect(0f, 0f, outWidth.toFloat(), outHeight.toFloat(), bgPaint)
+                }
+                CanvasFillMode.BLUR_BACKGROUND -> {
+                    // Build mirror-reflected continuation aligned with foreground rect, then blur smoothly
+                    val smallW = 240
+                    val smallH = max(240, (smallW / targetRatio).roundToInt())
+                    val scaleToSmall = smallW.toFloat() / outWidth.toFloat()
+                    val smallBg = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
+                    val bgCanvas = Canvas(smallBg)
+                    val mirrorMatrix = Matrix(imgMatrix).apply {
+                        postScale(scaleToSmall, scaleToSmall)
+                    }
+                    val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        shader = BitmapShader(oriented, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).apply {
+                            setLocalMatrix(mirrorMatrix)
+                        }
+                        this.colorFilter = colorFilter
+                    }
+                    bgCanvas.drawRect(0f, 0f, smallW.toFloat(), smallH.toFloat(), mirrorPaint)
+                    stackBlurInPlace(smallBg, 16)
+                    val dstRect = android.graphics.Rect(0, 0, outWidth, outHeight)
+                    canvas.drawBitmap(smallBg, null, dstRect, paint)
+                    smallBg.recycle()
+                }
             }
-            canvas.drawBitmap(oriented, imgMatrix, fgPaint)
+
+            // 2. Draw main image with wide feathered edge blending when extending canvas
+            val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                this.colorFilter = colorFilter
+            }
+            if (crop.fillMode == CanvasFillMode.CROP_FILL) {
+                canvas.drawBitmap(oriented, imgMatrix, fgPaint)
+            } else {
+                val saveCount = canvas.saveLayer(0f, 0f, outWidth.toFloat(), outHeight.toFloat(), null)
+                canvas.drawBitmap(oriented, imgMatrix, fgPaint)
+
+                val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                }
+                // Feather top/bottom edges if foreground doesn't reach canvas top/bottom
+                val needTopFeather = fgRect.top > 2f
+                val needBottomFeather = fgRect.bottom < outHeight - 2f
+                if (needTopFeather || needBottomFeather) {
+                    val feather = (fgRect.height() * 0.15f).coerceAtLeast(24f)
+                    val topStop = if (needTopFeather) (feather / fgRect.height()).coerceIn(0.02f, 0.35f) else 0f
+                    val botStop = if (needBottomFeather) (1f - feather / fgRect.height()).coerceIn(0.65f, 0.98f) else 1f
+                    maskPaint.shader = LinearGradient(
+                        0f, fgRect.top, 0f, fgRect.bottom,
+                        intArrayOf(
+                            if (needTopFeather) Color.TRANSPARENT else Color.BLACK,
+                            Color.BLACK,
+                            Color.BLACK,
+                            if (needBottomFeather) Color.TRANSPARENT else Color.BLACK
+                        ),
+                        floatArrayOf(0f, topStop, botStop, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(fgRect, maskPaint)
+                }
+                // Feather left/right edges if foreground doesn't reach canvas left/right
+                val needLeftFeather = fgRect.left > 2f
+                val needRightFeather = fgRect.right < outWidth - 2f
+                if (needLeftFeather || needRightFeather) {
+                    val feather = (fgRect.width() * 0.15f).coerceAtLeast(24f)
+                    val leftStop = if (needLeftFeather) (feather / fgRect.width()).coerceIn(0.02f, 0.35f) else 0f
+                    val rightStop = if (needRightFeather) (1f - feather / fgRect.width()).coerceIn(0.65f, 0.98f) else 1f
+                    maskPaint.shader = LinearGradient(
+                        fgRect.left, 0f, fgRect.right, 0f,
+                        intArrayOf(
+                            if (needLeftFeather) Color.TRANSPARENT else Color.BLACK,
+                            Color.BLACK,
+                            Color.BLACK,
+                            if (needRightFeather) Color.TRANSPARENT else Color.BLACK
+                        ),
+                        floatArrayOf(0f, leftStop, rightStop, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(fgRect, maskPaint)
+                }
+                canvas.restoreToCount(saveCount)
+            }
 
             // 3. Apply fast Gaussian/Stack blur if requested (2x downscale blur for 4x faster high-res export)
             if (adjustments.blurRadius >= 0.5f) {

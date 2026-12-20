@@ -39,8 +39,8 @@ enum class CropAspectMode(val label: String) {
 @Serializable
 enum class CanvasFillMode(val label: String) {
     CROP_FILL("裁切填满"),
-    BLUR_BACKGROUND("模糊延展"),
-    GRADIENT_COLOR("渐变取色")
+    BLUR_BACKGROUND("镜像柔化"),
+    GRADIENT_COLOR("氛围溶解")
 }
 
 @Serializable
