@@ -179,16 +179,16 @@ fun ExportBottomSheet(
                     ExportActionCard(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.SaveAlt,
-                        accent = StudioPrimary,
-                        title = "保存无损 PNG",
-                        onClick = { onSaveGallery(ExportFormat.PNG) }
+                        accent = StudioSecondary,
+                        title = "极速高清 JPEG",
+                        onClick = { onSaveGallery(ExportFormat.JPEG) }
                     )
                     ExportActionCard(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.SaveAlt,
-                        accent = StudioSecondary,
-                        title = "保存高清 JPEG",
-                        onClick = { onSaveGallery(ExportFormat.JPEG) }
+                        accent = StudioPrimary,
+                        title = "无损 PNG (较慢)",
+                        onClick = { onSaveGallery(ExportFormat.PNG) }
                     )
                 }
 

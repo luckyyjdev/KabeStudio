@@ -233,11 +233,24 @@ object ImageProcessor {
             }
             canvas.drawBitmap(oriented, imgMatrix, fgPaint)
 
-            // 3. Apply Gaussian/Stack blur if requested
+            // 3. Apply fast Gaussian/Stack blur if requested (2x downscale blur for 4x faster high-res export)
             if (adjustments.blurRadius >= 0.5f) {
-                // Scale radius proportionally to output height relative to ~800dp preview
                 val scaledRadius = (adjustments.blurRadius * (outHeight / 800f)).roundToInt().coerceIn(1, 60)
-                stackBlurInPlace(output, scaledRadius)
+                if (max(outWidth, outHeight) > 1440 && scaledRadius >= 2) {
+                    val halfW = (outWidth / 2).coerceAtLeast(64)
+                    val halfH = (outHeight / 2).coerceAtLeast(64)
+                    val half = Bitmap.createScaledBitmap(output, halfW, halfH, true)
+                    stackBlurInPlace(half, (scaledRadius / 2).coerceAtLeast(1))
+                    canvas.drawBitmap(
+                        half,
+                        null,
+                        android.graphics.Rect(0, 0, outWidth, outHeight),
+                        paint
+                    )
+                    half.recycle()
+                } else {
+                    stackBlurInPlace(output, scaledRadius)
+                }
             }
 
             // 4. Global dim overlay

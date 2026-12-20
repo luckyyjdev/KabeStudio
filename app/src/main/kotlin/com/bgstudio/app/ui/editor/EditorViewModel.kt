@@ -45,6 +45,12 @@ enum class UpscaleTilePreset(val label: String, val tileSize: Int) {
     FAST("极速", 320)
 }
 
+enum class UpscaleMaxCap(val label: String, val maxSide: Int?) {
+    CAP_4K("4K", 4096),
+    CAP_6K("6K", 6144),
+    UNLIMITED("不限制", null)
+}
+
 data class EditorUiState(
     val isLoadingImage: Boolean = false,
     val currentHistoryId: String? = null,
@@ -60,6 +66,7 @@ data class EditorUiState(
     val selectedUpscaleModel: UpscaleModel = UpscaleModel.REAL_ESRGAN_ANIME_2X,
     val useVulkanGpu: Boolean = true,
     val tilePreset: UpscaleTilePreset = UpscaleTilePreset.BALANCED,
+    val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.CAP_6K,
     val isUpscaling: Boolean = false,
     val upscaleProgress: Float = 0f,
     val upscaleTelemetry: String? = null,
@@ -383,12 +390,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(tilePreset = preset) }
     }
 
+    fun setMaxOutputCap(cap: UpscaleMaxCap) {
+        _uiState.update { it.copy(maxOutputCap = cap) }
+    }
+
     fun saveUpscaledRawToGallery() {
         val upscaled = _uiState.value.upscaledBitmap ?: return
         if (_uiState.value.isExporting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true) }
-            val res = ImageIO.saveToGallery(getApplication(), upscaled, ExportFormat.PNG)
+            val res = ImageIO.saveToGallery(getApplication(), upscaled, ExportFormat.JPEG)
             res.fold(
                 onSuccess = { path ->
                     _uiState.update {
@@ -418,6 +429,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val model = state.selectedUpscaleModel
         val preferVulkan = state.useVulkanGpu
         val tileSizeOverride = state.tilePreset.tileSize
+        val maxOutputSide = state.maxOutputCap.maxSide
         upscaleCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         val currentFlag = upscaleCancelFlag
 
@@ -435,6 +447,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 model = model,
                 preferVulkan = preferVulkan,
                 tileSizeOverride = tileSizeOverride,
+                maxOutputSide = maxOutputSide,
                 cancelFlag = currentFlag,
                 onProgress = { p ->
                     _uiState.update { it.copy(upscaleProgress = p) }

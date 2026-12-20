@@ -597,35 +597,38 @@ fun EditorScreen(
                     EditorTab.UPSCALE -> {
                         val orig = state.originalBitmap
                         val up = state.upscaledBitmap
-                        val predictedRes = if (orig != null) {
+                        val maxOut = state.maxOutputCap.maxSide
+                        val (predictedRes, isCapped) = if (orig != null) {
                             val scale = state.selectedUpscaleModel.scale
-                            val maxOut = 4608
                             val rawW = orig.width * scale
                             val rawH = orig.height * scale
-                            if (rawW > maxOut || rawH > maxOut) {
+                            if (maxOut != null && (rawW > maxOut || rawH > maxOut)) {
                                 val f = maxOut.toFloat() / max(rawW, rawH)
-                                "${(orig.width * f).toInt() * scale}×${(orig.height * f).toInt() * scale}"
+                                "${(orig.width * f).toInt() * scale}×${(orig.height * f).toInt() * scale}" to true
                             } else {
-                                "${rawW}×${rawH}"
+                                "${rawW}×${rawH}" to false
                             }
                         } else {
-                            "-"
+                            "-" to false
                         }
                         UpscalePanel(
                             selectedModel = state.selectedUpscaleModel,
                             activeModel = state.activeUpscaleModel,
                             sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
                             predictedResolution = predictedRes,
+                            isCappedByLimit = isCapped,
                             upscaledResolution = up?.let { "${it.width}×${it.height}" },
                             telemetry = state.upscaleTelemetry,
                             useVulkanGpu = state.useVulkanGpu,
                             tilePreset = state.tilePreset,
+                            maxOutputCap = state.maxOutputCap,
                             isUpscaling = state.isUpscaling,
                             progress = state.upscaleProgress,
                             showCompare = state.showUpscaleCompare,
                             onSelectModel = { viewModel.selectUpscaleModel(it) },
                             onSetUseVulkan = { viewModel.setUseVulkanGpu(it) },
                             onSetTilePreset = { viewModel.setTilePreset(it) },
+                            onSetMaxOutputCap = { viewModel.setMaxOutputCap(it) },
                             onRunUpscale = { viewModel.runUpscale() },
                             onCancelUpscale = { viewModel.cancelUpscale() },
                             onToggleCompare = { viewModel.toggleUpscaleCompare() },

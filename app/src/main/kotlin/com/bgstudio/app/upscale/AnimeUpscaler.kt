@@ -58,6 +58,7 @@ object AnimeUpscaler {
         model: UpscaleModel,
         preferVulkan: Boolean = true,
         tileSizeOverride: Int? = null,
+        maxOutputSide: Int? = 6144,
         cancelFlag: AtomicBoolean,
         onProgress: (Float) -> Unit
     ): Result<UpscaleResult> = withContext(Dispatchers.Default) {
@@ -68,9 +69,11 @@ object AnimeUpscaler {
 
             val startMs = System.currentTimeMillis()
 
-            val maxOutSide = 4608
-            val safeInput = if (source.width * model.scale > maxOutSide || source.height * model.scale > maxOutSide) {
-                val factor = maxOutSide.toFloat() / maxOf(source.width * model.scale, source.height * model.scale)
+            val safeInput = if (
+                maxOutputSide != null &&
+                (source.width * model.scale > maxOutputSide || source.height * model.scale > maxOutputSide)
+            ) {
+                val factor = maxOutputSide.toFloat() / maxOf(source.width * model.scale, source.height * model.scale)
                 val targetW = (source.width * factor).toInt().coerceAtLeast(64)
                 val targetH = (source.height * factor).toInt().coerceAtLeast(64)
                 Bitmap.createScaledBitmap(source, targetW, targetH, true)

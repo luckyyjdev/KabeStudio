@@ -132,7 +132,7 @@ object ImageIO {
                 ExportFormat.PNG -> Bitmap.CompressFormat.PNG
                 ExportFormat.JPEG -> Bitmap.CompressFormat.JPEG
             }
-            val quality = if (format == ExportFormat.JPEG) 95 else 100
+            val quality = if (format == ExportFormat.JPEG) 98 else 100
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
@@ -224,9 +224,10 @@ object ImageIO {
             val dir = File(context.cacheDir, "shared_wallpapers").apply { if (!exists()) mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
 
-            val file = File(dir, "BGStudio_wallpaper_${System.currentTimeMillis()}.png")
+            // Use 98% JPEG for ultra-fast (~0.2s) system wallpaper preview handoff with visually lossless quality
+            val file = File(dir, "BGStudio_wallpaper_${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 98, out)) {
                     error("壁纸临时文件编码失败")
                 }
             }
@@ -244,7 +245,7 @@ object ImageIO {
                         "com.android.thememanager",
                         "com.android.thememanager.activity.WallpaperDetailActivity"
                     )
-                    setDataAndType(contentUri, "image/png")
+                    setDataAndType(contentUri, "image/jpeg")
                     putExtra("Wallpaper_URI", contentUri.toString())
                     putExtra(":miui:starting_window_label", "")
                     putExtra("miui.intent.extra.FROM", "gallery")

@@ -483,16 +483,19 @@ fun UpscalePanel(
     activeModel: UpscaleModel?,
     sourceResolution: String,
     predictedResolution: String,
+    isCappedByLimit: Boolean,
     upscaledResolution: String?,
     telemetry: String?,
     useVulkanGpu: Boolean,
     tilePreset: UpscaleTilePreset,
+    maxOutputCap: UpscaleMaxCap,
     isUpscaling: Boolean,
     progress: Float,
     showCompare: Boolean,
     onSelectModel: (UpscaleModel) -> Unit,
     onSetUseVulkan: (Boolean) -> Unit,
     onSetTilePreset: (UpscaleTilePreset) -> Unit,
+    onSetMaxOutputCap: (UpscaleMaxCap) -> Unit,
     onRunUpscale: () -> Unit,
     onCancelUpscale: () -> Unit,
     onToggleCompare: () -> Unit,
@@ -502,7 +505,7 @@ fun UpscalePanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(246.dp)
+            .height(262.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -525,9 +528,13 @@ fun UpscalePanel(
         ) {
             Column {
                 Text(
-                    text = if (upscaledResolution != null) "超分后分辨率" else "预计输出分辨率",
+                    text = when {
+                        upscaledResolution != null -> "超分后实际分辨率"
+                        isCappedByLimit -> "预计输出 (受 ${maxOutputCap.label} 上限约束)"
+                        else -> "预计输出分辨率 (完整 ${selectedModel.scale}x)"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = StudioTextSecondary
+                    color = if (isCappedByLimit && upscaledResolution == null) Color(0xFFFBBF24) else StudioTextSecondary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -654,6 +661,29 @@ fun UpscalePanel(
                         selected = tilePreset == preset,
                         enabled = !isUpscaling,
                         onClick = { onSetTilePreset(preset) }
+                    )
+                }
+            }
+        }
+
+        // Max Output Resolution Cap Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "输出上限",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                UpscaleMaxCap.entries.forEach { cap ->
+                    MiniOptionChip(
+                        label = cap.label,
+                        selected = maxOutputCap == cap,
+                        enabled = !isUpscaling,
+                        onClick = { onSetMaxOutputCap(cap) }
                     )
                 }
             }
