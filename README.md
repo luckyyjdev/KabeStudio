@@ -5,12 +5,25 @@
 **专为动漫插画打造的安卓原生壁纸精修与本地 AI 超分工作室**
 
 [![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
+[![Release](https://img.shields.io/github/v/release/luckyyjdev/BGStudio?color=8B7BFF&label=Download%20APK)](https://github.com/luckyyjdev/BGStudio/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![ncnn](https://img.shields.io/badge/AI%20Upscale-ncnn%20%2B%20Vulkan-FF6B6B)](https://github.com/Tencent/ncnn)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+<br/>
+
+**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.0)](https://github.com/luckyyjdev/BGStudio/releases/latest)**
+
 </div>
+
+---
+
+## 📸 界面预览
+
+| 首页与壁纸项目 | 壁纸调色与模拟桌面预览 | 构图裁剪与无缝延展 | 本地 Vulkan AI 超分 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" width="210" alt="首页与壁纸项目"/> | <img src="docs/screenshots/editor_adjust.png" width="210" alt="壁纸调色与模拟桌面预览"/> | <img src="docs/screenshots/editor_crop.png" width="210" alt="构图裁剪与无缝延展"/> | <img src="docs/screenshots/editor_upscale.png" width="210" alt="本地 Vulkan AI 超分"/> |
 
 ---
 
