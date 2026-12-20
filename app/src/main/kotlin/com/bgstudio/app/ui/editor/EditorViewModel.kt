@@ -18,7 +18,8 @@ import com.bgstudio.app.domain.CropAspectMode
 import com.bgstudio.app.domain.CropParams
 import com.bgstudio.app.domain.ImageProcessor
 import com.bgstudio.app.domain.PreviewOverlayMode
-import com.bgstudio.app.domain.UpscaleModel
+import com.bgstudio.app.domain.UpscaleModelFamily
+import com.bgstudio.app.domain.UpscaleScale
 import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.upscale.AnimeUpscaler
 import kotlinx.coroutines.Dispatchers
@@ -56,14 +57,15 @@ data class EditorUiState(
     val currentHistoryId: String? = null,
     val originalBitmap: Bitmap? = null,
     val upscaledBitmap: Bitmap? = null,
-    val activeUpscaleModel: UpscaleModel? = null,
+    val activeUpscaleLabel: String? = null,
     val edgeColors: Pair<Int, Int> = android.graphics.Color.BLACK to android.graphics.Color.BLACK,
     val selectedTab: EditorTab = EditorTab.ADJUST,
     val adjustments: AdjustmentParams = AdjustmentParams(),
     val crop: CropParams = CropParams(),
     val activePresetId: String? = null,
     val previewOverlay: PreviewOverlayMode = PreviewOverlayMode.NONE,
-    val selectedUpscaleModel: UpscaleModel = UpscaleModel.REAL_ESRGAN_ANIME_2X,
+    val selectedUpscaleFamily: UpscaleModelFamily = UpscaleModelFamily.REAL_ESRGAN,
+    val selectedUpscaleScale: UpscaleScale = UpscaleScale.X2,
     val useVulkanGpu: Boolean = true,
     val tilePreset: UpscaleTilePreset = UpscaleTilePreset.BALANCED,
     val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.CAP_6K,
@@ -378,8 +380,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun selectUpscaleModel(model: UpscaleModel) {
-        _uiState.update { it.copy(selectedUpscaleModel = model) }
+    fun selectUpscaleFamily(family: UpscaleModelFamily) {
+        _uiState.update { it.copy(selectedUpscaleFamily = family) }
+    }
+
+    fun selectUpscaleScale(scale: UpscaleScale) {
+        _uiState.update { it.copy(selectedUpscaleScale = scale) }
     }
 
     fun setUseVulkanGpu(enabled: Boolean) {
@@ -426,7 +432,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val source = state.originalBitmap ?: return
         if (state.isUpscaling) return
 
-        val model = state.selectedUpscaleModel
+        val family = state.selectedUpscaleFamily
+        val scale = state.selectedUpscaleScale
         val preferVulkan = state.useVulkanGpu
         val tileSizeOverride = state.tilePreset.tileSize
         val maxOutputSide = state.maxOutputCap.maxSide
@@ -444,7 +451,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val result = AnimeUpscaler.upscale(
                 context = getApplication(),
                 source = source,
-                model = model,
+                family = family,
+                scale = scale,
                 preferVulkan = preferVulkan,
                 tileSizeOverride = tileSizeOverride,
                 maxOutputSide = maxOutputSide,
@@ -462,7 +470,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         old.upscaledBitmap?.recycle()
                         old.copy(
                             upscaledBitmap = res.bitmap,
-                            activeUpscaleModel = model,
+                            activeUpscaleLabel = "${family.shortName} ${scale.label}",
                             isUpscaling = false,
                             upscaleProgress = 1f,
                             upscaleTelemetry = telemetry,
@@ -494,7 +502,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             old.upscaledBitmap?.recycle()
             old.copy(
                 upscaledBitmap = null,
-                activeUpscaleModel = null,
+                activeUpscaleLabel = null,
                 upscaleTelemetry = null,
                 showUpscaleCompare = false,
                 snackbarMessage = "已恢复原始分辨率"

@@ -70,56 +70,51 @@ enum class PreviewOverlayMode(val label: String) {
     LOCK_SCREEN("锁屏预览")
 }
 
-enum class UpscaleModel(
+enum class UpscaleModelFamily(
     val id: String,
-    val displayName: String,
+    val shortName: String,
     val subtitle: String,
-    val scale: Int,
-    val paramAsset: String,
-    val binAsset: String,
-    val tileSize: Int = 200,
-    val tilePad: Int = 10
+    val param2x: String,
+    val bin2x: String,
+    val param4x: String?,
+    val bin4x: String?,
+    val tilePad: Int
 ) {
-    REAL_ESRGAN_ANIME_2X(
-        id = "realesr_anime_x2",
-        displayName = "Real-ESRGAN 2x",
-        subtitle = "动漫专用 · 锐利去噪 · 快速",
-        scale = 2,
-        paramAsset = "models/realesr-animevideov3-x2.param",
-        binAsset = "models/realesr-animevideov3-x2.bin",
-        tileSize = 256,
+    REAL_ESRGAN(
+        id = "realesrgan",
+        shortName = "ESRGAN",
+        subtitle = "锐利去噪",
+        param2x = "models/realesr-animevideov3-x2.param",
+        bin2x = "models/realesr-animevideov3-x2.bin",
+        param4x = "models/realesr-animevideov3-x4.param",
+        bin4x = "models/realesr-animevideov3-x4.bin",
         tilePad = 10
     ),
-    REAL_ESRGAN_ANIME_4X(
-        id = "realesr_anime_x4",
-        displayName = "Real-ESRGAN 4x",
-        subtitle = "动漫专用 · 极清放大 · 高画质",
-        scale = 4,
-        paramAsset = "models/realesr-animevideov3-x4.param",
-        binAsset = "models/realesr-animevideov3-x4.bin",
-        tileSize = 160,
-        tilePad = 10
-    ),
-    REAL_CUGAN_CONSERVATIVE_2X(
-        id = "realcugan_cons_x2",
-        displayName = "Real-CUGAN 保守",
-        subtitle = "插画原笔触 · 几乎无涂抹感",
-        scale = 2,
-        paramAsset = "models/up2x-conservative.param",
-        binAsset = "models/up2x-conservative.bin",
-        tileSize = 200,
+    REAL_CUGAN_CONSERVATIVE(
+        id = "cugan_cons",
+        shortName = "CUGAN 保守",
+        subtitle = "保留笔触",
+        param2x = "models/up2x-conservative.param",
+        bin2x = "models/up2x-conservative.bin",
+        param4x = null, // 2-pass 2x -> 2x
+        bin4x = null,
         tilePad = 18
     ),
-    REAL_CUGAN_DENOISE_2X(
-        id = "realcugan_denoise_x2",
-        displayName = "Real-CUGAN 降噪",
-        subtitle = "去除压缩噪点 · 线条更干净",
-        scale = 2,
-        paramAsset = "models/up2x-denoise2x.param",
-        binAsset = "models/up2x-denoise2x.bin",
-        tileSize = 200,
+    REAL_CUGAN_DENOISE(
+        id = "cugan_denoise",
+        shortName = "CUGAN 降噪",
+        subtitle = "净线去噪",
+        param2x = "models/up2x-denoise2x.param",
+        bin2x = "models/up2x-denoise2x.bin",
+        param4x = null, // 2-pass 2x -> 2x
+        bin4x = null,
         tilePad = 18
     )
+}
+
+enum class UpscaleScale(val factor: Int, val label: String) {
+    X2(2, "2x"),
+    X4(4, "4x")
 }
 
 @Serializable

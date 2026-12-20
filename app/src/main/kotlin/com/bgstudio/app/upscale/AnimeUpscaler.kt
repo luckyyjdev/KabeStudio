@@ -3,7 +3,8 @@ package com.bgstudio.app.upscale
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Bitmap
-import com.bgstudio.app.domain.UpscaleModel
+import com.bgstudio.app.domain.UpscaleModelFamily
+import com.bgstudio.app.domain.UpscaleScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,9 +56,10 @@ object AnimeUpscaler {
     suspend fun upscale(
         context: Context,
         source: Bitmap,
-        model: UpscaleModel,
+        family: UpscaleModelFamily,
+        scale: UpscaleScale,
         preferVulkan: Boolean = true,
-        tileSizeOverride: Int? = null,
+        tileSizeOverride: Int = 200,
         maxOutputSide: Int? = 6144,
         cancelFlag: AtomicBoolean,
         onProgress: (Float) -> Unit
@@ -68,14 +70,15 @@ object AnimeUpscaler {
             }
 
             val startMs = System.currentTimeMillis()
+            val factor = scale.factor
 
             val safeInput = if (
                 maxOutputSide != null &&
-                (source.width * model.scale > maxOutputSide || source.height * model.scale > maxOutputSide)
+                (source.width * factor > maxOutputSide || source.height * factor > maxOutputSide)
             ) {
-                val factor = maxOutputSide.toFloat() / maxOf(source.width * model.scale, source.height * model.scale)
-                val targetW = (source.width * factor).toInt().coerceAtLeast(64)
-                val targetH = (source.height * factor).toInt().coerceAtLeast(64)
+                val f = maxOutputSide.toFloat() / maxOf(source.width * factor, source.height * factor)
+                val targetW = (source.width * f).toInt().coerceAtLeast(64)
+                val targetH = (source.height * f).toInt().coerceAtLeast(64)
                 Bitmap.createScaledBitmap(source, targetW, targetH, true)
             } else {
                 if (source.config != Bitmap.Config.ARGB_8888) {
@@ -85,58 +88,81 @@ object AnimeUpscaler {
                 }
             }
 
-            try {
-                val outW = safeInput.width * model.scale
-                val outH = safeInput.height * model.scale
-                val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-
-                val useVulkan = if (preferVulkan) {
-                    if (!gpuInitialized.get()) {
-                        val ok = nativeInitGpu()
-                        gpuAvailable.set(ok)
-                        gpuInitialized.set(true)
-                    }
-                    gpuAvailable.get()
-                } else {
-                    false
+            val useVulkan = if (preferVulkan) {
+                if (!gpuInitialized.get()) {
+                    val ok = nativeInitGpu()
+                    gpuAvailable.set(ok)
+                    gpuInitialized.set(true)
                 }
+                gpuAvailable.get()
+            } else {
+                false
+            }
 
+            val effectiveTileSize = tileSizeOverride.coerceIn(96, 400)
+
+            fun runPass(
+                input: Bitmap,
+                paramPath: String,
+                binPath: String,
+                passScale: Int,
+                progressStart: Float,
+                progressSpan: Float
+            ): Bitmap {
+                val outW = input.width * passScale
+                val outH = input.height * passScale
+                val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                 val listener = object : UpscaleProgressListener {
                     override fun onProgress(progress: Float) {
-                        onProgress(progress.coerceIn(0f, 1f))
+                        onProgress((progressStart + progress.coerceIn(0f, 1f) * progressSpan).coerceIn(0f, 1f))
                     }
 
                     override fun isCancelled(): Boolean = cancelFlag.get()
                 }
-
-                val effectiveTileSize = (tileSizeOverride ?: model.tileSize).coerceIn(96, 400)
-
                 val code = nativeUpscaleBitmap(
                     assetManager = context.assets,
-                    paramPath = model.paramAsset,
-                    binPath = model.binAsset,
-                    inputBitmap = safeInput,
-                    outputBitmap = output,
-                    scale = model.scale,
+                    paramPath = paramPath,
+                    binPath = binPath,
+                    inputBitmap = input,
+                    outputBitmap = out,
+                    scale = passScale,
                     tileSize = effectiveTileSize,
-                    tilePad = model.tilePad,
+                    tilePad = family.tilePad,
                     useVulkan = useVulkan,
                     listener = listener
                 )
-
                 if (code == -99) {
-                    output.recycle()
+                    out.recycle()
                     throw CancellationException("已取消超分")
                 }
                 if (code != 0) {
-                    output.recycle()
+                    out.recycle()
                     error("AI 超分推理失败 (错误码: $code)")
+                }
+                return out
+            }
+
+            try {
+                val finalOutput = if (scale == UpscaleScale.X4 && family.param4x != null && family.bin4x != null) {
+                    // Single-pass native 4x (Real-ESRGAN 4x)
+                    runPass(safeInput, family.param4x, family.bin4x, 4, 0f, 1f)
+                } else if (scale == UpscaleScale.X4) {
+                    // Seamless 2-pass 2x -> 2x (Real-CUGAN 4x)
+                    val mid = runPass(safeInput, family.param2x, family.bin2x, 2, 0f, 0.25f)
+                    try {
+                        runPass(mid, family.param2x, family.bin2x, 2, 0.25f, 0.75f)
+                    } finally {
+                        mid.recycle()
+                    }
+                } else {
+                    // Single-pass 2x
+                    runPass(safeInput, family.param2x, family.bin2x, 2, 0f, 1f)
                 }
 
                 onProgress(1f)
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 UpscaleResult(
-                    bitmap = output,
+                    bitmap = finalOutput,
                     usedVulkan = useVulkan,
                     elapsedMs = elapsed
                 )

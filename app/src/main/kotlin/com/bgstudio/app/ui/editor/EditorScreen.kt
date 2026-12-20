@@ -528,7 +528,7 @@ fun EditorScreen(
                                 )
                                 Text(
                                     text = state.upscaledBitmap?.let { "超分后 ${it.width}×${it.height}" }
-                                        ?: (state.activeUpscaleModel?.displayName ?: "超分后"),
+                                        ?: (state.activeUpscaleLabel ?: "超分后"),
                                     color = Color(0xFF34D399),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -599,7 +599,7 @@ fun EditorScreen(
                         val up = state.upscaledBitmap
                         val maxOut = state.maxOutputCap.maxSide
                         val (predictedRes, isCapped) = if (orig != null) {
-                            val scale = state.selectedUpscaleModel.scale
+                            val scale = state.selectedUpscaleScale.factor
                             val rawW = orig.width * scale
                             val rawH = orig.height * scale
                             if (maxOut != null && (rawW > maxOut || rawH > maxOut)) {
@@ -612,8 +612,9 @@ fun EditorScreen(
                             "-" to false
                         }
                         UpscalePanel(
-                            selectedModel = state.selectedUpscaleModel,
-                            activeModel = state.activeUpscaleModel,
+                            selectedFamily = state.selectedUpscaleFamily,
+                            selectedScale = state.selectedUpscaleScale,
+                            activeLabel = state.activeUpscaleLabel,
                             sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
                             predictedResolution = predictedRes,
                             isCappedByLimit = isCapped,
@@ -625,7 +626,8 @@ fun EditorScreen(
                             isUpscaling = state.isUpscaling,
                             progress = state.upscaleProgress,
                             showCompare = state.showUpscaleCompare,
-                            onSelectModel = { viewModel.selectUpscaleModel(it) },
+                            onSelectFamily = { viewModel.selectUpscaleFamily(it) },
+                            onSelectScale = { viewModel.selectUpscaleScale(it) },
                             onSetUseVulkan = { viewModel.setUseVulkanGpu(it) },
                             onSetTilePreset = { viewModel.setTilePreset(it) },
                             onSetMaxOutputCap = { viewModel.setMaxOutputCap(it) },

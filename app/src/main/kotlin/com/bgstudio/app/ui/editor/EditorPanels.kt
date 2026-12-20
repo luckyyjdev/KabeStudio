@@ -61,7 +61,8 @@ import com.bgstudio.app.domain.AdjustmentParams
 import com.bgstudio.app.domain.CanvasFillMode
 import com.bgstudio.app.domain.CropAspectMode
 import com.bgstudio.app.domain.CropParams
-import com.bgstudio.app.domain.UpscaleModel
+import com.bgstudio.app.domain.UpscaleModelFamily
+import com.bgstudio.app.domain.UpscaleScale
 import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.ui.theme.StudioOutline
 import com.bgstudio.app.ui.theme.StudioPrimary
@@ -511,8 +512,9 @@ fun CropPanel(
 
 @Composable
 fun UpscalePanel(
-    selectedModel: UpscaleModel,
-    activeModel: UpscaleModel?,
+    selectedFamily: UpscaleModelFamily,
+    selectedScale: UpscaleScale,
+    activeLabel: String?,
     sourceResolution: String,
     predictedResolution: String,
     isCappedByLimit: Boolean,
@@ -524,7 +526,8 @@ fun UpscalePanel(
     isUpscaling: Boolean,
     progress: Float,
     showCompare: Boolean,
-    onSelectModel: (UpscaleModel) -> Unit,
+    onSelectFamily: (UpscaleModelFamily) -> Unit,
+    onSelectScale: (UpscaleScale) -> Unit,
     onSetUseVulkan: (Boolean) -> Unit,
     onSetTilePreset: (UpscaleTilePreset) -> Unit,
     onSetMaxOutputCap: (UpscaleMaxCap) -> Unit,
@@ -537,12 +540,10 @@ fun UpscalePanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(262.dp)
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        // Prominent Resolution & Status Banner
+        // 1. Prominent Resolution & Status Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -554,16 +555,16 @@ fun UpscalePanel(
                     else StudioOutline.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(14.dp)
                 )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
                 Text(
                     text = when {
-                        upscaledResolution != null -> "超分后实际分辨率"
+                        upscaledResolution != null -> "超分后实际分辨率 (${activeLabel ?: selectedScale.label})"
                         isCappedByLimit -> "预计输出 (受 ${maxOutputCap.label} 上限约束)"
-                        else -> "预计输出分辨率 (完整 ${selectedModel.scale}x)"
+                        else -> "预计输出分辨率 (完整 ${selectedScale.label})"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isCappedByLimit && upscaledResolution == null) Color(0xFFFBBF24) else StudioTextSecondary
@@ -599,63 +600,41 @@ fun UpscalePanel(
                         .background(StudioSecondary.copy(alpha = 0.14f))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
-            } else {
-                Text(
-                    text = "${selectedModel.scale}x 放大",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = StudioPrimary,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(StudioPrimary.copy(alpha = 0.16f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                )
             }
         }
 
-        // Model selector cards
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(UpscaleModel.entries) { model ->
-                val selected = model == selectedModel
-                val isApplied = model == activeModel
+        // 2. Non-scrolling 3-column Model Family Selector (all visible at once!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            UpscaleModelFamily.entries.forEach { family ->
+                val selected = family == selectedFamily
                 Column(
                     modifier = Modifier
-                        .width(156.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) StudioPrimaryContainer else StudioSurfaceElevated)
                         .border(
                             width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(14.dp)
+                            color = if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp)
                         )
-                        .clickable(enabled = !isUpscaling) { onSelectModel(model) }
-                        .padding(10.dp)
+                        .clickable(enabled = !isUpscaling) { onSelectFamily(family) }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = model.displayName,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = StudioTextPrimary,
-                            maxLines = 1
-                        )
-                        if (isApplied) {
-                            Text(
-                                text = "已生效",
-                                fontSize = 10.sp,
-                                color = Color(0xFF34D399),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = model.subtitle,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = family.shortName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StudioTextPrimary,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = family.subtitle,
+                        fontSize = 10.sp,
                         color = StudioTextSecondary,
                         maxLines = 1
                     )
@@ -663,14 +642,49 @@ fun UpscalePanel(
             }
         }
 
-        // Compute Backend & Tile Size Controls
+        // 3. Scale (2x / 4x) + Max Output Cap (4K / 6K / 不限制) on one crisp row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Backend toggle: Vulkan GPU vs CPU
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("倍率", fontSize = 11.sp, color = StudioTextSecondary)
+                UpscaleScale.entries.forEach { scale ->
+                    MiniOptionChip(
+                        label = scale.label,
+                        selected = selectedScale == scale,
+                        enabled = !isUpscaling,
+                        onClick = { onSelectScale(scale) }
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("上限", fontSize = 11.sp, color = StudioTextSecondary)
+                UpscaleMaxCap.entries.forEach { cap ->
+                    MiniOptionChip(
+                        label = cap.label,
+                        selected = maxOutputCap == cap,
+                        enabled = !isUpscaling,
+                        onClick = { onSetMaxOutputCap(cap) }
+                    )
+                }
+            }
+        }
+
+        // 4. Compute Backend (Vulkan / CPU) + Tile Mode (省内存 / 均衡 / 极速)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 MiniOptionChip(
                     label = "Vulkan GPU",
                     selected = useVulkanGpu,
@@ -678,14 +692,12 @@ fun UpscalePanel(
                     onClick = { onSetUseVulkan(true) }
                 )
                 MiniOptionChip(
-                    label = "CPU 多核",
+                    label = "CPU",
                     selected = !useVulkanGpu,
                     enabled = !isUpscaling,
                     onClick = { onSetUseVulkan(false) }
                 )
             }
-
-            // Tile mode toggle: Low Mem / Balanced / Fast
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 UpscaleTilePreset.entries.forEach { preset ->
                     MiniOptionChip(
@@ -698,29 +710,7 @@ fun UpscalePanel(
             }
         }
 
-        // Max Output Resolution Cap Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "输出上限",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondary
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                UpscaleMaxCap.entries.forEach { cap ->
-                    MiniOptionChip(
-                        label = cap.label,
-                        selected = maxOutputCap == cap,
-                        enabled = !isUpscaling,
-                        onClick = { onSetMaxOutputCap(cap) }
-                    )
-                }
-            }
-        }
-
+        // 5. Action Buttons / Progress Bar
         if (isUpscaling) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -736,7 +726,7 @@ fun UpscalePanel(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "正在使用 ${selectedModel.displayName} 离线推理...",
+                            text = "正在使用 ${selectedFamily.shortName} ${selectedScale.label} 离线推理...",
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioPrimary
                         )
@@ -781,7 +771,7 @@ fun UpscalePanel(
                     Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (upscaledResolution != null) "重新超分 (${selectedModel.scale}x)" else "开始变清晰 (${selectedModel.scale}x)",
+                        text = if (upscaledResolution != null) "重新超分 (${selectedScale.label})" else "开始变清晰 (${selectedScale.label})",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp
                     )
