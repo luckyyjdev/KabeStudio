@@ -23,7 +23,7 @@
 
 | 首页与壁纸项目 | 壁纸调色与模拟桌面预览 | 构图裁剪与无缝延展 | 本地 Vulkan AI 超分 |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.png" width="210" alt="首页与壁纸项目"/> | <img src="docs/screenshots/editor_adjust.png" width="210" alt="壁纸调色与模拟桌面预览"/> | <img src="docs/screenshots/editor_crop.png" width="210" alt="构图裁剪与无缝延展"/> | <img src="docs/screenshots/editor_upscale.png" width="210" alt="本地 Vulkan AI 超分"/> |
+| <img src="docs/screenshots/home.png" width="210" alt="首页与壁纸项目"/> | <img src="docs/screenshots/editor_adjust_v2.png" width="210" alt="壁纸调色与模拟桌面预览"/> | <img src="docs/screenshots/editor_crop.png" width="210" alt="构图裁剪与无缝延展"/> | <img src="docs/screenshots/editor_upscale.png" width="210" alt="本地 Vulkan AI 超分"/> |
 
 ---
 
