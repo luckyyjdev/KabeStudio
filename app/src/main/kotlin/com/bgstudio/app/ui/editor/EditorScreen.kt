@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -109,6 +110,7 @@ fun EditorScreen(
     val presets by viewModel.presets.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val context = LocalContext.current
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val deviceWidthPx = with(density) { config.screenWidthDp.dp.roundToPx() }.coerceAtLeast(1080)
@@ -653,6 +655,12 @@ fun EditorScreen(
         ExportBottomSheet(
             isExporting = state.isExporting,
             onDismiss = { showExportSheet = false },
+            onOpenSystemWallpaper = {
+                viewModel.prepareSystemWallpaperIntent(deviceWidthPx, deviceHeightPx) { intent ->
+                    showExportSheet = false
+                    runCatching { context.startActivity(intent) }
+                }
+            },
             onApplyWallpaper = { target ->
                 viewModel.applyAsWallpaper(target, deviceWidthPx, deviceHeightPx)
                 showExportSheet = false

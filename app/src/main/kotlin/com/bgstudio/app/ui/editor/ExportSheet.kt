@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +19,9 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import com.bgstudio.app.ui.theme.StudioTextSecondary
 fun ExportBottomSheet(
     isExporting: Boolean,
     onDismiss: () -> Unit,
+    onOpenSystemWallpaper: () -> Unit,
     onApplyWallpaper: (WallpaperTarget) -> Unit,
     onSaveGallery: (ExportFormat) -> Unit
 ) {
@@ -96,11 +99,38 @@ fun ExportBottomSheet(
                         strokeWidth = 2.5.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text("正在高清渲染并应用，请稍候...", color = StudioTextPrimary)
+                    Text("正在高清渲染，请稍候...", color = StudioTextPrimary)
                 }
             } else {
+                // Primary recommended action: Native System Wallpaper Preview & Set screen
+                Button(
+                    onClick = onOpenSystemWallpaper,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StudioPrimary,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wallpaper,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "系统壁纸预览并设置（推荐）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
                 Text(
-                    text = "一键设为系统壁纸",
+                    text = "快捷直接设置（跳过系统预览）",
                     style = MaterialTheme.typography.labelMedium,
                     color = StudioTextSecondary
                 )
@@ -133,7 +163,7 @@ fun ExportBottomSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
                     text = "保存到手机相册 (Pictures/BGStudio)",
@@ -162,7 +192,7 @@ fun ExportBottomSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
             }
         }
     }

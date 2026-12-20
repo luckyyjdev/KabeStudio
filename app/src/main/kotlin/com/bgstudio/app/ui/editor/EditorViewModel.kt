@@ -486,6 +486,62 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun prepareSystemWallpaperIntent(
+        deviceWidth: Int,
+        deviceHeight: Int,
+        onIntentReady: (android.content.Intent) -> Unit
+    ) {
+        val state = _uiState.value
+        val source = state.activeBitmap ?: return
+        if (state.isExporting) return
+
+        persistCurrentHistory()
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val rendered = runCatching {
+                ImageProcessor.renderFinalWallpaper(
+                    source = source,
+                    adjustments = state.adjustments,
+                    crop = state.crop,
+                    deviceWidth = deviceWidth,
+                    deviceHeight = deviceHeight
+                )
+            }
+            rendered.fold(
+                onSuccess = { outBitmap ->
+                    try {
+                        val intentRes = ImageIO.createSystemWallpaperIntent(getApplication(), outBitmap)
+                        intentRes.fold(
+                            onSuccess = { intent ->
+                                _uiState.update { it.copy(isExporting = false) }
+                                onIntentReady(intent)
+                            },
+                            onFailure = { err ->
+                                _uiState.update {
+                                    it.copy(
+                                        isExporting = false,
+                                        snackbarMessage = "唤起系统壁纸页失败：${err.message}"
+                                    )
+                                }
+                            }
+                        )
+                    } finally {
+                        outBitmap.recycle()
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isExporting = false,
+                            snackbarMessage = "渲染失败：${err.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun applyAsWallpaper(target: WallpaperTarget, deviceWidth: Int, deviceHeight: Int) {
         val state = _uiState.value
         val source = state.activeBitmap ?: return

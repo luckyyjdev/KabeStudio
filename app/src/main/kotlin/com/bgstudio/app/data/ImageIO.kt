@@ -3,6 +3,8 @@ package com.bgstudio.app.data
 import android.app.WallpaperManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -11,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -189,6 +192,80 @@ object ImageIO {
             }
             wm.setBitmap(bitmap, null, true, flags)
             Unit
+        }
+    }
+
+    /**
+     * Save rendered wallpaper to FileProvider cache and build the system Wallpaper Preview & Set Intent.
+     */
+    suspend fun createSystemWallpaperIntent(
+        context: Context,
+        bitmap: Bitmap
+    ): Result<Intent> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "shared_wallpapers").apply { if (!exists()) mkdirs() }
+            // Clean previous temp files
+            dir.listFiles()?.forEach { it.delete() }
+
+            val file = File(dir, "BGStudio_wallpaper_${System.currentTimeMillis()}.png")
+            FileOutputStream(file).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    error("壁纸临时文件编码失败")
+                }
+            }
+
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+
+            val wm = WallpaperManager.getInstance(context)
+            val baseIntent = runCatching {
+                wm.getCropAndSetWallpaperIntent(contentUri).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }.getOrElse {
+                Intent(Intent.ACTION_ATTACH_DATA).apply {
+                    setDataAndType(contentUri, "image/png")
+                    putExtra("mimeType", "image/png")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+
+            // Explicitly grant URI read permission to all target system wallpaper/theme handlers (MIUI/HyperOS safe)
+            val resolved = context.packageManager.queryIntentActivities(
+                baseIntent,
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+            resolved.forEach { info ->
+                context.grantUriPermission(
+                    info.activityInfo.packageName,
+                    contentUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+
+            if (resolved.isEmpty()) {
+                val fallback = Intent(Intent.ACTION_ATTACH_DATA).apply {
+                    setDataAndType(contentUri, "image/png")
+                    putExtra("mimeType", "image/png")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.packageManager.queryIntentActivities(fallback, PackageManager.MATCH_DEFAULT_ONLY)
+                    .forEach { info ->
+                        context.grantUriPermission(
+                            info.activityInfo.packageName,
+                            contentUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                Intent.createChooser(fallback, "设为壁纸").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                baseIntent
+            }
         }
     }
 }
