@@ -18,6 +18,7 @@ object AnimeUpscaler {
 
     init {
         try {
+            System.loadLibrary("ncnn")
             System.loadLibrary("bgstudio_upscaler")
             nativeLoaded.set(true)
         } catch (_: UnsatisfiedLinkError) {
