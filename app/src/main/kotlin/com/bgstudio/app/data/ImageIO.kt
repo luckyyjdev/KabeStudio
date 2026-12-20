@@ -1,6 +1,7 @@
 package com.bgstudio.app.data
 
 import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -195,8 +196,25 @@ object ImageIO {
         }
     }
 
+    fun isXiaomiHyperOsDevice(context: Context): Boolean {
+        val brand = Build.BRAND.orEmpty()
+        val manufacturer = Build.MANUFACTURER.orEmpty()
+        val isXiaomiBrand = brand.equals("Xiaomi", ignoreCase = true) ||
+            brand.equals("Redmi", ignoreCase = true) ||
+            brand.equals("POCO", ignoreCase = true) ||
+            manufacturer.equals("Xiaomi", ignoreCase = true)
+        if (!isXiaomiBrand) return false
+
+        return runCatching {
+            context.packageManager.getPackageInfo("com.android.thememanager", 0)
+            true
+        }.getOrDefault(false)
+    }
+
     /**
-     * Save rendered wallpaper to FileProvider cache and build the system Wallpaper Preview & Set Intent.
+     * Save rendered wallpaper and build the best system Wallpaper Preview & Set Intent.
+     * - On Xiaomi / HyperOS: routes to HyperOS ThemeManager WallpaperDetailActivity (with real icon/lock preview).
+     * - On other Android devices (or fallback): uses standard WallpaperManager.getCropAndSetWallpaperIntent.
      */
     suspend fun createSystemWallpaperIntent(
         context: Context,
@@ -204,7 +222,6 @@ object ImageIO {
     ): Result<Intent> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.cacheDir, "shared_wallpapers").apply { if (!exists()) mkdirs() }
-            // Clean previous temp files
             dir.listFiles()?.forEach { it.delete() }
 
             val file = File(dir, "BGStudio_wallpaper_${System.currentTimeMillis()}.png")
@@ -220,6 +237,35 @@ object ImageIO {
                 file
             )
 
+            // 1. Xiaomi HyperOS / MIUI dedicated wallpaper preview screen
+            if (isXiaomiHyperOsDevice(context)) {
+                val miuiIntent = Intent("miui.intent.action.START_WALLPAPER_DETAIL").apply {
+                    component = ComponentName(
+                        "com.android.thememanager",
+                        "com.android.thememanager.activity.WallpaperDetailActivity"
+                    )
+                    setDataAndType(contentUri, "image/png")
+                    putExtra("Wallpaper_URI", contentUri.toString())
+                    putExtra(":miui:starting_window_label", "")
+                    putExtra("miui.intent.extra.FROM", "gallery")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val canHandleMiui = context.packageManager.resolveActivity(
+                    miuiIntent,
+                    PackageManager.MATCH_DEFAULT_ONLY
+                ) != null
+                if (canHandleMiui) {
+                    context.grantUriPermission(
+                        "com.android.thememanager",
+                        contentUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                    Log.d(TAG, "Using Xiaomi HyperOS WallpaperDetailActivity with uri=$contentUri")
+                    return@runCatching miuiIntent
+                }
+            }
+
+            // 2. Standard Android system wallpaper preview & crop intent
             val wm = WallpaperManager.getInstance(context)
             val baseIntent = runCatching {
                 wm.getCropAndSetWallpaperIntent(contentUri).apply {
@@ -233,7 +279,6 @@ object ImageIO {
                 }
             }
 
-            // Explicitly grant URI read permission to all target system wallpaper/theme handlers (MIUI/HyperOS safe)
             val resolved = context.packageManager.queryIntentActivities(
                 baseIntent,
                 PackageManager.MATCH_DEFAULT_ONLY
