@@ -1,11 +1,11 @@
 <div align="center">
 
-# BGStudio
+# KabeStudio
 
 **专为动漫插画打造的安卓原生壁纸精修与本地 AI 超分工作室**
 
 [![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
-[![Release](https://img.shields.io/github/v/release/luckyyjdev/BGStudio?color=8B7BFF&label=Download%20APK)](https://github.com/luckyyjdev/BGStudio/releases/latest)
+[![Release](https://img.shields.io/github/v/release/luckyyjdev/KabeStudio?color=8B7BFF&label=Download%20APK)](https://github.com/luckyyjdev/KabeStudio/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![ncnn](https://img.shields.io/badge/AI%20Upscale-ncnn%20%2B%20Vulkan-FF6B6B)](https://github.com/Tencent/ncnn)
@@ -13,7 +13,7 @@
 
 <br/>
 
-**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.0)](https://github.com/luckyyjdev/BGStudio/releases/latest)**
+**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.0)](https://github.com/luckyyjdev/KabeStudio/releases/latest)**
 
 </div>
 
@@ -27,11 +27,11 @@
 
 ---
 
-## ✨ 为什么做 BGStudio？
+## ✨ 为什么做 KabeStudio？
 
 很多精美的动漫插画直接设为手机壁纸时，往往因为**画面过亮、色彩太花、构图比例不匹配或原图分辨率不够**，导致桌面 App 图标文字和锁屏时间难以看清。
 
-**BGStudio** 是一款 100% **本地离线运行**的原生安卓壁纸精修 App，从选图、壁纸化调色、模拟桌面预览、无缝延展构图，到本地 Vulkan GPU 动漫超分与一键应用，提供完整的一站式体验。
+**KabeStudio** 是一款 100% **本地离线运行**的原生安卓壁纸精修 App，从选图、壁纸化调色、模拟桌面预览、无缝延展构图，到本地 Vulkan GPU 动漫超分与一键应用，提供完整的一站式体验。
 
 ---
 
@@ -65,7 +65,7 @@
 
 ### 5. 壁纸项目管理 & 系统壁纸直达
 * **项目管理库**：无限容量本地保存所有编辑过的壁纸项目与调色缩略图，支持搜索、筛选（全部 / 已置顶 / 已调色）、重命名、置顶收藏、复制副本与随时恢复继续精修。
-* **系统分享直达**：支持从 Pixiv、图库、浏览器直接「分享 → BGStudio」进入编辑。
+* **系统分享直达**：支持从 Pixiv、图库、浏览器直接「分享 → KabeStudio」进入编辑。
 * **系统壁纸预览并设置**：自动识别小米 / HyperOS 设备优先拉起 HyperOS 原生壁纸预览页，其他设备自动走安卓原生壁纸设置页，同时提供快捷一键设壁纸与极速高清 JPEG / 无损 PNG 相册导出。
 
 ---
@@ -92,8 +92,8 @@
 
 ### 1. 克隆仓库
 ```bash
-git clone https://github.com/luckyyjdev/BGStudio.git
-cd BGStudio
+git clone https://github.com/luckyyjdev/KabeStudio.git
+cd KabeStudio
 ```
 
 ### 2. 下载并放置 `ncnn` Android Vulkan 共享库

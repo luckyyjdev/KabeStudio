@@ -166,7 +166,7 @@ fun ExportBottomSheet(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
-                    text = "保存到手机相册 (Pictures/BGStudio)",
+                    text = "保存到手机相册 (Pictures/KabeStudio)",
                     style = MaterialTheme.typography.labelMedium,
                     color = StudioTextSecondary
                 )

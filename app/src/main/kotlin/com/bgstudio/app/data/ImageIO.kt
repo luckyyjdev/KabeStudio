@@ -127,7 +127,7 @@ object ImageIO {
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val fileName = "BGStudio_$timestamp.${format.extension}"
+            val fileName = "KabeStudio_$timestamp.${format.extension}"
             val compressFormat = when (format) {
                 ExportFormat.PNG -> Bitmap.CompressFormat.PNG
                 ExportFormat.JPEG -> Bitmap.CompressFormat.JPEG
@@ -140,7 +140,7 @@ object ImageIO {
                     put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
                     put(
                         MediaStore.Images.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/BGStudio"
+                        "${Environment.DIRECTORY_PICTURES}/KabeStudio"
                     )
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
@@ -160,12 +160,12 @@ object ImageIO {
                     resolver.delete(uri, null, null)
                     throw e
                 }
-                "Pictures/BGStudio/$fileName"
+                "Pictures/KabeStudio/$fileName"
             } else {
                 @Suppress("DEPRECATION")
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                    "BGStudio"
+                    "KabeStudio"
                 )
                 if (!dir.exists()) dir.mkdirs()
                 val file = File(dir, fileName)
@@ -225,7 +225,7 @@ object ImageIO {
             dir.listFiles()?.forEach { it.delete() }
 
             // Use 98% JPEG for ultra-fast (~0.2s) system wallpaper preview handoff with visually lossless quality
-            val file = File(dir, "BGStudio_wallpaper_${System.currentTimeMillis()}.jpg")
+            val file = File(dir, "KabeStudio_wallpaper_${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { out ->
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 98, out)) {
                     error("壁纸临时文件编码失败")

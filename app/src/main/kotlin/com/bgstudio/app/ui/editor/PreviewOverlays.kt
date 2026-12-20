@@ -377,7 +377,7 @@ private fun LockScreenOverlay(modifier: Modifier = Modifier) {
                     Spacer(modifier = Modifier.width((8f * scale).dp))
                     Column {
                         Text(
-                            text = "BGStudio 预览通知",
+                            text = "KabeStudio 预览通知",
                             color = Color.White,
                             fontSize = (10f * scale).coerceIn(8f, 12f).sp,
                             fontWeight = FontWeight.SemiBold,

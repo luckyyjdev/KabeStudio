@@ -130,7 +130,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "BGStudio",
+                        text = "KabeStudio",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = StudioTextPrimary
@@ -402,7 +402,7 @@ fun HomeScreen(
                     .padding(14.dp)
             ) {
                 Text(
-                    text = "💡 小提示：在 Pixiv、图库或浏览器里看到喜欢的插画，可直接点击系统「分享 → BGStudio」直达编辑器。",
+                    text = "💡 小提示：在 Pixiv、图库或浏览器里看到喜欢的插画，可直接点击系统「分享 → KabeStudio」直达编辑器。",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioTextSecondary,
                     lineHeight = 18.sp
