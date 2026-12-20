@@ -1,0 +1,174 @@
+package com.bgstudio.app.data
+
+import android.app.WallpaperManager
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class ExportFormat(val label: String, val extension: String, val mimeType: String) {
+    PNG("无损 PNG", "png", "image/png"),
+    JPEG("高清 JPEG (95%)", "jpg", "image/jpeg")
+}
+
+enum class WallpaperTarget(val label: String) {
+    HOME("桌面壁纸"),
+    LOCK("锁屏壁纸"),
+    BOTH("桌面与锁屏")
+}
+
+object ImageIO {
+
+    suspend fun loadBitmapFromUri(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 3840
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: error("无法读取图片流")
+
+            var sampleSize = 1
+            val longest = maxOf(bounds.outWidth, bounds.outHeight)
+            while (longest / sampleSize > maxDimension) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+
+            val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            } ?: error("图片解码失败")
+
+            val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
+                runCatching {
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            } ?: ExifInterface.ORIENTATION_NORMAL
+
+            applyExifOrientation(raw, orientation)
+        }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) {
+            bitmap.recycle()
+        }
+        return rotated
+    }
+
+    suspend fun saveToGallery(
+        context: Context,
+        bitmap: Bitmap,
+        format: ExportFormat
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val fileName = "BGStudio_$timestamp.${format.extension}"
+            val compressFormat = when (format) {
+                ExportFormat.PNG -> Bitmap.CompressFormat.PNG
+                ExportFormat.JPEG -> Bitmap.CompressFormat.JPEG
+            }
+            val quality = if (format == ExportFormat.JPEG) 95 else 100
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/BGStudio"
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("无法创建相册文件")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        if (!bitmap.compress(compressFormat, quality, out)) {
+                            error("图片编码失败")
+                        }
+                    } ?: error("无法打开输出流")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Throwable) {
+                    resolver.delete(uri, null, null)
+                    throw e
+                }
+                "Pictures/BGStudio/$fileName"
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "BGStudio"
+                )
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, fileName)
+                FileOutputStream(file).use { out ->
+                    if (!bitmap.compress(compressFormat, quality, out)) {
+                        error("图片编码失败")
+                    }
+                }
+                file.absolutePath
+            }
+        }
+    }
+
+    suspend fun applyWallpaper(
+        context: Context,
+        bitmap: Bitmap,
+        target: WallpaperTarget
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val wm = WallpaperManager.getInstance(context)
+            val flags = when (target) {
+                WallpaperTarget.HOME -> WallpaperManager.FLAG_SYSTEM
+                WallpaperTarget.LOCK -> WallpaperManager.FLAG_LOCK
+                WallpaperTarget.BOTH -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+            }
+            wm.setBitmap(bitmap, null, true, flags)
+            Unit
+        }
+    }
+}

@@ -1,0 +1,426 @@
+package com.bgstudio.app.ui.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bgstudio.app.domain.BuiltInPresets
+import com.bgstudio.app.domain.WallpaperPreset
+import com.bgstudio.app.ui.theme.StudioObsidian
+import com.bgstudio.app.ui.theme.StudioOutline
+import com.bgstudio.app.ui.theme.StudioPrimary
+import com.bgstudio.app.ui.theme.StudioSecondary
+import com.bgstudio.app.ui.theme.StudioSurface
+import com.bgstudio.app.ui.theme.StudioSurfaceElevated
+import com.bgstudio.app.ui.theme.StudioTertiary
+import com.bgstudio.app.ui.theme.StudioTextPrimary
+import com.bgstudio.app.ui.theme.StudioTextSecondary
+
+@Composable
+fun HomeScreen(
+    onPickImage: () -> Unit,
+    onPickImageWithPreset: (WallpaperPreset) -> Unit
+) {
+    val scrollState = rememberScrollState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF141326),
+                        StudioObsidian,
+                        StudioObsidian
+                    )
+                )
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            // Top Brand Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.linearGradient(listOf(StudioPrimary, StudioSecondary))
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wallpaper,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "BGStudio",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = StudioTextPrimary
+                    )
+                    Text(
+                        text = "动漫壁纸精修 · 本地 AI 超分",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioTextSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Hero Action Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF282057),
+                                Color(0xFF1B1F38),
+                                Color(0xFF161824)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                StudioPrimary.copy(alpha = 0.55f),
+                                StudioSecondary.copy(alpha = 0.25f),
+                                StudioOutline.copy(alpha = 0.3f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(28.dp)
+                    )
+                    .clickable(onClick = onPickImage)
+                    .padding(24.dp)
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(StudioPrimary.copy(alpha = 0.2f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = StudioPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Real-ESRGAN & Real-CUGAN 本地加速",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFD5CEFF),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "让每一张动漫插画\n都成为绝佳手机壁纸",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = StudioTextPrimary,
+                        lineHeight = 32.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "一键柔化压暗、模拟桌面图标防遮字、适配屏幕比例，支持离线 AI 超分放大。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = StudioTextSecondary,
+                        lineHeight = 20.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    Button(
+                        onClick = onPickImage,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioPrimary,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "从相册选择动漫图片",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // Quick Presets Row
+            Text(
+                text = "快速套用壁纸风格",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = StudioTextPrimary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "选择风格后直接选图，立即可见壁纸效果",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextSecondary
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                items(BuiltInPresets.all.drop(1)) { preset ->
+                    PresetQuickCard(
+                        preset = preset,
+                        onClick = { onPickImageWithPreset(preset) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // Feature Highlights Grid
+            Text(
+                text = "核心能力",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = StudioTextPrimary
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FeatureTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Tune,
+                    accent = StudioPrimary,
+                    title = "壁纸级调色",
+                    subtitle = "亮度、暗角遮罩、上下渐变压暗与柔焦"
+                )
+                FeatureTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Smartphone,
+                    accent = StudioSecondary,
+                    title = "模拟桌面预览",
+                    subtitle = "实时叠加图标与锁屏时间，文字清晰可见"
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FeatureTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Crop,
+                    accent = StudioTertiary,
+                    title = "智能比例适配",
+                    subtitle = "自动匹配本机屏幕，支持模糊/渐变延展"
+                )
+                FeatureTile(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.AutoAwesome,
+                    accent = Color(0xFF34D399),
+                    title = "离线 AI 超分",
+                    subtitle = "Vulkan GPU 加速，2x/4x 极清线条修复"
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Share Intent Tip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(StudioSurface)
+                    .border(1.dp, StudioOutline.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = "💡 小提示：在 Pixiv、图库或浏览器里看到喜欢的插画，可直接点击系统「分享 → BGStudio」直达编辑器。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                    lineHeight = 18.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun PresetQuickCard(
+    preset: WallpaperPreset,
+    onClick: () -> Unit
+) {
+    val swatchColors = when (preset.id) {
+        "builtin_soft_eye" -> listOf(Color(0xFF475569), Color(0xFF1E293B))
+        "builtin_dark_studio" -> listOf(Color(0xFF1E1B4B), Color(0xFF090A0F))
+        "builtin_top_dim" -> listOf(Color(0xFF0F172A), Color(0xFF3B82F6), Color(0xFF0F172A))
+        "builtin_soft_blur" -> listOf(Color(0xFF6D28D9), Color(0xFF312E81))
+        "builtin_muted_film" -> listOf(Color(0xFF52525B), Color(0xFF27272A))
+        else -> listOf(Color(0xFF0EA5E9), Color(0xFF1E1B4B))
+    }
+
+    Column(
+        modifier = Modifier
+            .width(132.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(StudioSurfaceElevated)
+            .border(1.dp, StudioOutline.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.verticalGradient(swatchColors))
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = preset.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = StudioTextPrimary,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = preset.description,
+            style = MaterialTheme.typography.labelSmall,
+            color = StudioTextSecondary,
+            maxLines = 2,
+            lineHeight = 14.sp
+        )
+    }
+}
+
+@Composable
+private fun FeatureTile(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    accent: Color,
+    title: String,
+    subtitle: String
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(StudioSurface)
+            .border(1.dp, StudioOutline.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+            .padding(16.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = StudioTextPrimary
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioTextSecondary,
+            lineHeight = 17.sp
+        )
+    }
+}

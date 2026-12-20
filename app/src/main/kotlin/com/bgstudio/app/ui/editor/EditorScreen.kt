@@ -1,0 +1,633 @@
+package com.bgstudio.app.ui.editor
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bgstudio.app.domain.CanvasFillMode
+import com.bgstudio.app.domain.ImageProcessor
+import com.bgstudio.app.ui.theme.StudioObsidian
+import com.bgstudio.app.ui.theme.StudioOutline
+import com.bgstudio.app.ui.theme.StudioPrimary
+import com.bgstudio.app.ui.theme.StudioSecondary
+import com.bgstudio.app.ui.theme.StudioSurface
+import com.bgstudio.app.ui.theme.StudioSurfaceElevated
+import com.bgstudio.app.ui.theme.StudioTextPrimary
+import com.bgstudio.app.ui.theme.StudioTextSecondary
+import kotlin.math.roundToInt
+
+@Composable
+fun EditorScreen(
+    viewModel: EditorViewModel,
+    onBack: () -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val presets by viewModel.presets.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val deviceWidthPx = with(density) { config.screenWidthDp.dp.roundToPx() }.coerceAtLeast(1080)
+    val deviceHeightPx = with(density) { config.screenHeightDp.dp.roundToPx() }.coerceAtLeast(2400)
+
+    var showExportSheet by remember { mutableStateOf(false) }
+    var isHoldingOriginal by remember { mutableStateOf(false) }
+    var splitFraction by remember { mutableFloatStateOf(0.5f) }
+
+    LaunchedEffect(state.snackbarMessage) {
+        val msg = state.snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.consumeSnackbar()
+        }
+    }
+
+    Scaffold(
+        containerColor = StudioObsidian,
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(StudioObsidian)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Top Studio Toolbar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = StudioTextPrimary
+                    )
+                }
+
+                // Simulated Preview Mode Toggle Pill
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(StudioSurfaceElevated)
+                        .border(1.dp, StudioOutline.copy(alpha = 0.6f), CircleShape)
+                        .clickable { viewModel.cyclePreviewOverlay() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Smartphone,
+                        contentDescription = null,
+                        tint = StudioSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = state.previewOverlay.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StudioTextPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { viewModel.resetAll() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = "重置",
+                            tint = StudioTextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(StudioPrimary)
+                            .clickable(enabled = state.activeBitmap != null && !state.isUpscaling) {
+                                showExportSheet = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "应用",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // Center Interactive Wallpaper Preview Canvas
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val activeBitmap = state.activeBitmap
+                val originalBitmap = state.originalBitmap
+
+                if (state.isLoadingImage || activeBitmap == null) {
+                    CircularProgressIndicator(color = StudioPrimary)
+                } else {
+                    val targetRatio = ImageProcessor.targetAspectRatio(
+                        mode = state.crop.aspectMode,
+                        deviceWidth = deviceWidthPx,
+                        deviceHeight = deviceHeightPx,
+                        sourceWidth = if (state.crop.rotationDegrees % 180 == 0) activeBitmap.width else activeBitmap.height,
+                        sourceHeight = if (state.crop.rotationDegrees % 180 == 0) activeBitmap.height else activeBitmap.width
+                    )
+
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(targetRatio, matchHeightConstraintsFirst = true)
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(
+                                width = 1.5.dp,
+                                color = StudioOutline.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(24.dp)
+                            )
+                            .background(Color.Black)
+                            .clipToBounds()
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    if (size.width > 0 && size.height > 0) {
+                                        viewModel.updateCropGesture(
+                                            scaleDelta = zoom,
+                                            panXNorm = pan.x / size.width.toFloat(),
+                                            panYNorm = pan.y / size.height.toFloat()
+                                        )
+                                    }
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onPress = {
+                                        isHoldingOriginal = true
+                                        tryAwaitRelease()
+                                        isHoldingOriginal = false
+                                    }
+                                )
+                            }
+                    ) {
+                        val canvasWidthPx = constraints.maxWidth.toFloat()
+                        val canvasHeightPx = constraints.maxHeight.toFloat()
+
+                        val activeImageBitmap = remember(activeBitmap) { activeBitmap.asImageBitmap() }
+                        val originalImageBitmap = remember(originalBitmap) { originalBitmap?.asImageBitmap() }
+
+                        val colorFilter = remember(state.adjustments, isHoldingOriginal) {
+                            if (isHoldingOriginal) null
+                            else ColorFilter.colorMatrix(
+                                ColorMatrix(ImageProcessor.buildColorMatrixValues(state.adjustments))
+                            )
+                        }
+
+                        val contentScale = if (state.crop.fillMode == CanvasFillMode.CROP_FILL) {
+                            ContentScale.Crop
+                        } else {
+                            ContentScale.Fit
+                        }
+
+                        val transformModifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = state.crop.scale * if (state.crop.flipHorizontal) -1f else 1f
+                                scaleY = state.crop.scale
+                                rotationZ = state.crop.rotationDegrees.toFloat()
+                                translationX = state.crop.offsetX * canvasWidthPx
+                                translationY = state.crop.offsetY * canvasHeightPx
+                            }
+
+                        // Background extension layer
+                        if (state.crop.fillMode == CanvasFillMode.GRADIENT_COLOR) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(state.edgeColors.first),
+                                                Color(state.edgeColors.second)
+                                            )
+                                        )
+                                    )
+                            )
+                        } else if (state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND) {
+                            Image(
+                                bitmap = activeImageBitmap,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(26.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.25f))
+                            )
+                        }
+
+                        val blurMod = if (!isHoldingOriginal && state.adjustments.blurRadius > 0.5f) {
+                            Modifier.blur(state.adjustments.blurRadius.dp)
+                        } else {
+                            Modifier
+                        }
+
+                        // Main Wallpaper Image (with optional Upscale split compare)
+                        if (state.showUpscaleCompare && originalImageBitmap != null && state.hasUpscaled) {
+                            // Right side: Upscaled
+                            Image(
+                                bitmap = activeImageBitmap,
+                                contentDescription = "超分结果",
+                                contentScale = contentScale,
+                                colorFilter = colorFilter,
+                                modifier = transformModifier.then(blurMod)
+                            )
+                            // Left side: Original clipped to splitFraction
+                            Image(
+                                bitmap = originalImageBitmap,
+                                contentDescription = "原图",
+                                contentScale = contentScale,
+                                colorFilter = colorFilter,
+                                modifier = transformModifier
+                                    .then(blurMod)
+                                    .drawWithContent {
+                                        clipRect(right = size.width * splitFraction) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    }
+                            )
+                        } else {
+                            val displayImg = if (isHoldingOriginal && originalImageBitmap != null) {
+                                originalImageBitmap
+                            } else {
+                                activeImageBitmap
+                            }
+                            Image(
+                                bitmap = displayImg,
+                                contentDescription = "壁纸预览",
+                                contentScale = contentScale,
+                                colorFilter = colorFilter,
+                                modifier = transformModifier.then(blurMod)
+                            )
+                        }
+
+                        // Dim Overlay + Top/Bottom Gradients
+                        if (!isHoldingOriginal) {
+                            if (state.adjustments.dimAlpha > 0.005f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = state.adjustments.dimAlpha))
+                                )
+                            }
+                            if (state.adjustments.topGradientAlpha > 0.005f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(state.adjustments.topGradientHeight)
+                                        .align(Alignment.TopCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color.Black.copy(alpha = state.adjustments.topGradientAlpha),
+                                                    Color.Transparent
+                                                )
+                                            )
+                                        )
+                                )
+                            }
+                            if (state.adjustments.bottomGradientAlpha > 0.005f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(state.adjustments.bottomGradientHeight)
+                                        .align(Alignment.BottomCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color.Transparent,
+                                                    Color.Black.copy(alpha = state.adjustments.bottomGradientAlpha)
+                                                )
+                                            )
+                                        )
+                                )
+                            }
+                        }
+
+                        // Simulated Home / Lock Screen Overlay
+                        if (!isHoldingOriginal && !state.showUpscaleCompare) {
+                            SimulatedWallpaperOverlay(mode = state.previewOverlay)
+                        }
+
+                        // Split Compare Handle
+                        if (state.showUpscaleCompare && state.hasUpscaled) {
+                            val handleX = (canvasWidthPx * splitFraction).roundToInt()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        detectHorizontalDragGestures { _, dragAmount ->
+                                            if (canvasWidthPx > 0f) {
+                                                splitFraction = (splitFraction + dragAmount / canvasWidthPx)
+                                                    .coerceIn(0.05f, 0.95f)
+                                            }
+                                        }
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset { IntOffset(handleX - 1, 0) }
+                                        .width(2.dp)
+                                        .fillMaxHeight()
+                                        .background(Color.White.copy(alpha = 0.9f))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .offset { IntOffset(handleX - 18.dp.roundToPx(), 0) }
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.7f))
+                                        .border(1.5.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.UnfoldMore,
+                                        contentDescription = "拖动对比",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = 90f }
+                                    )
+                                }
+                                // Labels
+                                Text(
+                                    text = "原图",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                                Text(
+                                    text = state.activeUpscaleModel?.displayName ?: "超分后",
+                                    color = Color(0xFF34D399),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        // Hold-to-compare badge
+                        if (isHoldingOriginal) {
+                            Text(
+                                text = "原图对比中",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom Studio Panel Container
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(StudioSurface)
+                    .border(
+                        width = 1.dp,
+                        color = StudioOutline.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                    )
+            ) {
+                // Active Tool Panel Content
+                when (state.selectedTab) {
+                    EditorTab.PRESETS -> PresetsPanel(
+                        presets = presets,
+                        activePresetId = state.activePresetId,
+                        onApplyPreset = { viewModel.applyPreset(it) },
+                        onSavePreset = { viewModel.saveCustomPreset(it) },
+                        onDeletePreset = { viewModel.deleteCustomPreset(it) }
+                    )
+                    EditorTab.ADJUST -> AdjustPanel(
+                        adjustments = state.adjustments,
+                        onUpdate = { viewModel.updateAdjustments(it) }
+                    )
+                    EditorTab.CROP -> CropPanel(
+                        crop = state.crop,
+                        deviceRatioText = "${deviceWidthPx}×${deviceHeightPx}",
+                        onAspectModeChange = { viewModel.setAspectMode(it) },
+                        onFillModeChange = { viewModel.setCanvasFillMode(it) },
+                        onRotate90 = { viewModel.rotate90() },
+                        onFlipHorizontal = { viewModel.toggleFlipHorizontal() },
+                        onResetCrop = { viewModel.resetCrop() }
+                    )
+                    EditorTab.UPSCALE -> {
+                        val orig = state.originalBitmap
+                        val up = state.upscaledBitmap
+                        UpscalePanel(
+                            selectedModel = state.selectedUpscaleModel,
+                            activeModel = state.activeUpscaleModel,
+                            sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
+                            upscaledResolution = up?.let { "${it.width}×${it.height}" },
+                            isUpscaling = state.isUpscaling,
+                            progress = state.upscaleProgress,
+                            showCompare = state.showUpscaleCompare,
+                            onSelectModel = { viewModel.selectUpscaleModel(it) },
+                            onRunUpscale = { viewModel.runUpscale() },
+                            onToggleCompare = { viewModel.toggleUpscaleCompare() },
+                            onClearUpscaled = { viewModel.clearUpscaled() }
+                        )
+                    }
+                }
+
+                // Bottom 4-Tab Dock
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(StudioObsidian.copy(alpha = 0.6f))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    StudioTabItem(
+                        tab = EditorTab.PRESETS,
+                        icon = Icons.Rounded.Palette,
+                        selected = state.selectedTab == EditorTab.PRESETS,
+                        onClick = { viewModel.selectTab(EditorTab.PRESETS) }
+                    )
+                    StudioTabItem(
+                        tab = EditorTab.ADJUST,
+                        icon = Icons.Rounded.Tune,
+                        selected = state.selectedTab == EditorTab.ADJUST,
+                        onClick = { viewModel.selectTab(EditorTab.ADJUST) }
+                    )
+                    StudioTabItem(
+                        tab = EditorTab.CROP,
+                        icon = Icons.Rounded.Crop,
+                        selected = state.selectedTab == EditorTab.CROP,
+                        onClick = { viewModel.selectTab(EditorTab.CROP) }
+                    )
+                    StudioTabItem(
+                        tab = EditorTab.UPSCALE,
+                        icon = Icons.Rounded.AutoAwesome,
+                        selected = state.selectedTab == EditorTab.UPSCALE,
+                        onClick = { viewModel.selectTab(EditorTab.UPSCALE) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showExportSheet) {
+        ExportBottomSheet(
+            isExporting = state.isExporting,
+            onDismiss = { showExportSheet = false },
+            onApplyWallpaper = { target ->
+                viewModel.applyAsWallpaper(target, deviceWidthPx, deviceHeightPx)
+                showExportSheet = false
+            },
+            onSaveGallery = { format ->
+                viewModel.saveWallpaperToGallery(format, deviceWidthPx, deviceHeightPx)
+                showExportSheet = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun StudioTabItem(
+    tab: EditorTab,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val tint = if (selected) StudioPrimary else StudioTextSecondary
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = tab.label,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = tab.label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = tint
+        )
+    }
+}
