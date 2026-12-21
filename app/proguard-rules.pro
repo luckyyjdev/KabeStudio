@@ -25,3 +25,11 @@
 -keepclasseswithmembers class com.bgstudio.app.data.HistoryEntry {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.bgstudio.app.data.GitHubReleaseDto$$serializer { *; }
+-keep,includedescriptorclasses class com.bgstudio.app.data.GitHubAssetDto$$serializer { *; }
+-keepclassmembers class com.bgstudio.app.data.GitHub* {
+    *** Companion;
+}
+-keepclasseswithmembers class com.bgstudio.app.data.GitHub* {
+    kotlinx.serialization.KSerializer serializer(...);
+}

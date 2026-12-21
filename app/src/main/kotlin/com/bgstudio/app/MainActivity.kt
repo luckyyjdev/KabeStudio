@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bgstudio.app.domain.WallpaperPreset
+import com.bgstudio.app.ui.about.AboutScreen
 import com.bgstudio.app.ui.editor.EditorScreen
 import com.bgstudio.app.ui.editor.EditorViewModel
 import com.bgstudio.app.ui.home.HomeScreen
@@ -38,6 +39,7 @@ import com.bgstudio.app.ui.theme.BGStudioTheme
 private enum class RootDestination {
     HOME,
     PROJECTS,
+    ABOUT,
     EDITOR
 }
 
@@ -59,6 +61,7 @@ class MainActivity : ComponentActivity() {
                 val historyEntries by editorViewModel.historyEntries.collectAsStateWithLifecycle()
                 var pendingPreset by remember { mutableStateOf<WallpaperPreset?>(null) }
                 var showAllProjects by remember { mutableStateOf(false) }
+                var showAbout by remember { mutableStateOf(false) }
                 val homeSnackbarHostState = remember { SnackbarHostState() }
 
                 val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -90,6 +93,7 @@ class MainActivity : ComponentActivity() {
                 val isInEditor = state.isLoadingImage || state.originalBitmap != null
                 val destination = when {
                     isInEditor -> RootDestination.EDITOR
+                    showAbout -> RootDestination.ABOUT
                     showAllProjects -> RootDestination.PROJECTS
                     else -> RootDestination.HOME
                 }
@@ -105,6 +109,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = destination != RootDestination.HOME) {
                     when (destination) {
                         RootDestination.EDITOR -> editorViewModel.closeEditor()
+                        RootDestination.ABOUT -> showAbout = false
                         RootDestination.PROJECTS -> showAllProjects = false
                         RootDestination.HOME -> Unit
                     }
@@ -115,6 +120,9 @@ class MainActivity : ComponentActivity() {
                         RootDestination.EDITOR -> EditorScreen(
                             viewModel = editorViewModel,
                             onBack = { editorViewModel.closeEditor() }
+                        )
+                        RootDestination.ABOUT -> AboutScreen(
+                            onBack = { showAbout = false }
                         )
                         RootDestination.PROJECTS -> ProjectsScreen(
                             projects = historyEntries,
@@ -135,7 +143,8 @@ class MainActivity : ComponentActivity() {
                                 onPickImageWithPreset = { preset -> launchImagePicker(preset) },
                                 onOpenHistory = { entry -> editorViewModel.loadFromHistory(entry) },
                                 onDeleteHistory = { entry -> editorViewModel.deleteHistoryEntry(entry) },
-                                onOpenAllProjects = { showAllProjects = true }
+                                onOpenAllProjects = { showAllProjects = true },
+                                onOpenAbout = { showAbout = true }
                             )
                             SnackbarHost(
                                 hostState = homeSnackbarHostState,

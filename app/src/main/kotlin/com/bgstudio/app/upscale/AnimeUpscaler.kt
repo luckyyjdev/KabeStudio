@@ -39,6 +39,16 @@ object AnimeUpscaler {
     val isNativeAvailable: Boolean
         get() = nativeLoaded.get()
 
+    suspend fun checkVulkanSupported(): Boolean = withContext(Dispatchers.Default) {
+        if (!nativeLoaded.get()) return@withContext false
+        if (!gpuInitialized.get()) {
+            val ok = runCatching { nativeInitGpu() }.getOrDefault(false)
+            gpuAvailable.set(ok)
+            gpuInitialized.set(true)
+        }
+        gpuAvailable.get()
+    }
+
     private external fun nativeInitGpu(): Boolean
     private external fun nativeUpscaleBitmap(
         assetManager: AssetManager,

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
@@ -81,7 +82,8 @@ fun HomeScreen(
     onPickImageWithPreset: (WallpaperPreset) -> Unit,
     onOpenHistory: (HistoryEntry) -> Unit,
     onDeleteHistory: (HistoryEntry) -> Unit,
-    onOpenAllProjects: () -> Unit
+    onOpenAllProjects: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     val scrollState = rememberScrollState()
 
@@ -109,36 +111,57 @@ fun HomeScreen(
             // Top Brand Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(listOf(StudioPrimary, StudioSecondary))
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "KabeStudio",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = StudioTextPrimary
+                        )
+                        Text(
+                            text = "动漫壁纸精修 · 本地 AI 超分",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary
+                        )
+                    }
+                }
+
+                // Information / About button
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.linearGradient(listOf(StudioPrimary, StudioSecondary))
-                        ),
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(StudioSurfaceElevated)
+                        .border(1.dp, StudioOutline.copy(alpha = 0.5f), CircleShape)
+                        .clickable(onClick = onOpenAbout),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Wallpaper,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "KabeStudio",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = StudioTextPrimary
-                    )
-                    Text(
-                        text = "动漫壁纸精修 · 本地 AI 超分",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StudioTextSecondary
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "关于与信息",
+                        tint = StudioTextSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
