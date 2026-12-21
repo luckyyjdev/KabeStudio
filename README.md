@@ -13,7 +13,7 @@
 
 <br/>
 
-**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.1)](https://github.com/luckyyjdev/KabeStudio/releases/latest)**
+**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.2)](https://github.com/luckyyjdev/KabeStudio/releases/latest)**
 
 </div>
 
@@ -31,7 +31,7 @@
 
 很多精美的动漫插画直接设为手机壁纸时，往往因为**画面过亮、色彩太花、构图比例不匹配或原图分辨率不够**，导致桌面 App 图标文字和锁屏时间难以看清。
 
-**KabeStudio** 是一款 100% **本地离线运行**的原生安卓壁纸精修 App，从选图、壁纸化调色、模拟桌面预览、无缝延展构图，到本地 Vulkan GPU 动漫超分与一键应用，提供完整的一站式体验。
+**KabeStudio** 是一款核心功能 **100% 本地离线运行**的原生安卓壁纸精修 App（选图、壁纸化调色、模拟桌面预览、无缝延展构图、本地 Vulkan GPU 动漫超分与一键应用均完全离线，不上传任何图片；仅“关于”页手动点击检查更新时会访问 GitHub Releases API）。
 
 ---
 
@@ -79,7 +79,7 @@
 | 图像处理 | Compose Canvas / Android Canvas + ColorMatrix + `BitmapShader(MIRROR)` + `DST_IN` 羽化 + StackBlur |
 | 本地 AI 超分 | **Tencent ncnn + Vulkan**（C++17 / JNI / Android NDK r29 / CMake 3.31） |
 | 数据持久化 | Jetpack DataStore + kotlinx.serialization + MediaStore / FileProvider |
-| 系统要求 | Android 8.0 (API 26) ~ Android 15 (API 36) |
+| 系统要求 | Android 8.0 (API 26) ~ Android 16 (API 36) |
 
 ---
 

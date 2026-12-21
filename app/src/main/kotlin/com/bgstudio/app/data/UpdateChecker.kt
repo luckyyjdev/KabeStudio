@@ -79,7 +79,7 @@ object UpdateChecker {
         }
     }
 
-    private fun isNewerVersion(latest: String, current: String): Boolean {
+    internal fun isNewerVersion(latest: String, current: String): Boolean {
         val latestParts = latest.removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
         val currentParts = current.removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
         val maxLen = maxOf(latestParts.size, currentParts.size)

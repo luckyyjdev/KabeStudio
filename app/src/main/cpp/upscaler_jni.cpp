@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
+#include "cpu.h"
 #include "gpu.h"
 #include "mat.h"
 #include "net.h"
@@ -27,7 +30,103 @@ std::string jstring_to_std(JNIEnv* env, jstring jstr) {
     return out;
 }
 
+class BitmapPixelLock {
+public:
+    BitmapPixelLock(JNIEnv* env, jobject bitmap) : env_(env), bitmap_(bitmap) {}
+    ~BitmapPixelLock() {
+        if (locked_) {
+            AndroidBitmap_unlockPixels(env_, bitmap_);
+        }
+    }
+    BitmapPixelLock(const BitmapPixelLock&) = delete;
+    BitmapPixelLock& operator=(const BitmapPixelLock&) = delete;
+
+    bool lock(void** pixels) {
+        if (AndroidBitmap_lockPixels(env_, bitmap_, pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+            locked_ = true;
+            return true;
+        }
+        return false;
+    }
+
+private:
+    JNIEnv* env_;
+    jobject bitmap_;
+    bool locked_ = false;
+};
+
+struct CachedNet {
+    std::string paramPath;
+    std::string binPath;
+    bool enableVulkan = false;
+    std::shared_ptr<ncnn::Net> net;
+};
+
+std::mutex g_netCacheMutex;
+CachedNet g_cachedNet;
+
+std::shared_ptr<ncnn::Net> getOrLoadNet(
+    AAssetManager* mgr,
+    const std::string& paramPath,
+    const std::string& binPath,
+    bool enableVulkan,
+    int* outError
+) {
+    {
+        std::lock_guard<std::mutex> lock(g_netCacheMutex);
+        if (g_cachedNet.net &&
+            g_cachedNet.paramPath == paramPath &&
+            g_cachedNet.binPath == binPath &&
+            g_cachedNet.enableVulkan == enableVulkan) {
+            return g_cachedNet.net;
+        }
+    }
+
+    auto net = std::make_shared<ncnn::Net>();
+    net->opt.use_vulkan_compute = enableVulkan;
+    net->opt.use_fp16_packed = true;
+    net->opt.use_fp16_storage = true;
+    net->opt.use_fp16_arithmetic = false;
+    net->opt.use_int8_storage = false;
+    const int bigCores = ncnn::get_big_cpu_count();
+    net->opt.num_threads = std::max(1, bigCores > 0 ? bigCores : 4);
+
+    if (net->load_param(mgr, paramPath.c_str()) != 0) {
+        LOGE("Failed to load param: %s", paramPath.c_str());
+        *outError = -7;
+        return nullptr;
+    }
+    if (net->load_model(mgr, binPath.c_str()) != 0) {
+        LOGE("Failed to load model: %s", binPath.c_str());
+        *outError = -8;
+        return nullptr;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_netCacheMutex);
+        g_cachedNet.paramPath = paramPath;
+        g_cachedNet.binPath = binPath;
+        g_cachedNet.enableVulkan = enableVulkan;
+        g_cachedNet.net = net;
+    }
+    LOGI("Loaded and cached model %s (vulkan=%d, threads=%d)",
+         paramPath.c_str(), enableVulkan ? 1 : 0, net->opt.num_threads);
+    return net;
+}
+
 } // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeReleaseCache(JNIEnv* /*env*/, jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_netCacheMutex);
+    if (g_cachedNet.net) {
+        g_cachedNet.net.reset();
+        g_cachedNet.paramPath.clear();
+        g_cachedNet.binPath.clear();
+        g_cachedNet.enableVulkan = false;
+        LOGI("Released cached ncnn::Net");
+    }
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeInitGpu(JNIEnv* /*env*/, jobject /*thiz*/) {
@@ -91,12 +190,13 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
 
     void* inPixelsRaw = nullptr;
     void* outPixelsRaw = nullptr;
-    if (AndroidBitmap_lockPixels(env, inputBitmap, &inPixelsRaw) != ANDROID_BITMAP_RESULT_SUCCESS) {
+    BitmapPixelLock inLock(env, inputBitmap);
+    if (!inLock.lock(&inPixelsRaw)) {
         LOGE("Failed to lock input bitmap pixels");
         return -5;
     }
-    if (AndroidBitmap_lockPixels(env, outputBitmap, &outPixelsRaw) != ANDROID_BITMAP_RESULT_SUCCESS) {
-        AndroidBitmap_unlockPixels(env, inputBitmap);
+    BitmapPixelLock outLock(env, outputBitmap);
+    if (!outLock.lock(&outPixelsRaw)) {
         LOGE("Failed to lock output bitmap pixels");
         return -6;
     }
@@ -104,34 +204,17 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
     auto* inPixels = static_cast<const uint8_t*>(inPixelsRaw);
     auto* outPixels = static_cast<uint8_t*>(outPixelsRaw);
 
-    ncnn::Net net;
     const bool enableVulkan = (useVulkan == JNI_TRUE) && (ncnn::get_gpu_count() > 0);
-    net.opt.use_vulkan_compute = enableVulkan;
-    net.opt.use_fp16_packed = true;
-    net.opt.use_fp16_storage = true;
-    net.opt.use_fp16_arithmetic = false;
-    net.opt.use_int8_storage = false;
-    net.opt.num_threads = 4;
-
-    if (net.load_param(mgr, paramPath.c_str()) != 0) {
-        LOGE("Failed to load param: %s", paramPath.c_str());
-        AndroidBitmap_unlockPixels(env, outputBitmap);
-        AndroidBitmap_unlockPixels(env, inputBitmap);
-        return -7;
-    }
-    if (net.load_model(mgr, binPath.c_str()) != 0) {
-        LOGE("Failed to load model: %s", binPath.c_str());
-        AndroidBitmap_unlockPixels(env, outputBitmap);
-        AndroidBitmap_unlockPixels(env, inputBitmap);
-        return -8;
+    int loadErr = 0;
+    std::shared_ptr<ncnn::Net> net = getOrLoadNet(mgr, paramPath, binPath, enableVulkan, &loadErr);
+    if (!net) {
+        return loadErr;
     }
 
-    const auto& inputIndexes = net.input_indexes();
-    const auto& outputIndexes = net.output_indexes();
+    const auto& inputIndexes = net->input_indexes();
+    const auto& outputIndexes = net->output_indexes();
     if (inputIndexes.empty() || outputIndexes.empty()) {
         LOGE("Model has no input/output blobs");
-        AndroidBitmap_unlockPixels(env, outputBitmap);
-        AndroidBitmap_unlockPixels(env, inputBitmap);
         return -9;
     }
     const int inputIdx = inputIndexes[0];
@@ -145,6 +228,11 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
             onProgressMethod = env->GetMethodID(listenerCls, "onProgress", "(F)V");
             isCancelledMethod = env->GetMethodID(listenerCls, "isCancelled", "()Z");
             env->DeleteLocalRef(listenerCls);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                onProgressMethod = nullptr;
+                isCancelledMethod = nullptr;
+            }
         }
     }
 
@@ -170,10 +258,13 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
 
         for (int tx = 0; tx < tilesX; ++tx) {
             if (listener != nullptr && isCancelledMethod != nullptr) {
-                if (env->CallBooleanMethod(listener, isCancelledMethod) == JNI_TRUE) {
+                jboolean cancelled = env->CallBooleanMethod(listener, isCancelledMethod);
+                if (env->ExceptionCheck()) {
+                    LOGE("Exception thrown in isCancelled callback");
+                    return -98;
+                }
+                if (cancelled == JNI_TRUE) {
                     LOGI("Upscale cancelled at tile (%d,%d)", tx, ty);
-                    AndroidBitmap_unlockPixels(env, outputBitmap);
-                    AndroidBitmap_unlockPixels(env, inputBitmap);
                     return -99;
                 }
             }
@@ -204,15 +295,13 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
             ncnn::Mat inMat = ncnn::Mat::from_pixels(tileRgba.data(), ncnn::Mat::PIXEL_RGBA2RGB, inTileW, inTileH);
             inMat.substract_mean_normalize(nullptr, normVals);
 
-            ncnn::Extractor ex = net.create_extractor();
+            ncnn::Extractor ex = net->create_extractor();
             ex.input(inputIdx, inMat);
 
             ncnn::Mat outMat;
             int exRet = ex.extract(outputIdx, outMat);
             if (exRet != 0 || outMat.empty()) {
                 LOGE("Extractor failed on tile (%d,%d): %d", tx, ty, exRet);
-                AndroidBitmap_unlockPixels(env, outputBitmap);
-                AndroidBitmap_unlockPixels(env, inputBitmap);
                 return -10;
             }
 
@@ -251,12 +340,14 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
             if (listener != nullptr && onProgressMethod != nullptr) {
                 float progress = static_cast<float>(completedTiles) / static_cast<float>(totalTiles);
                 env->CallVoidMethod(listener, onProgressMethod, progress);
+                if (env->ExceptionCheck()) {
+                    LOGE("Exception thrown in onProgress callback");
+                    return -98;
+                }
             }
         }
     }
 
-    AndroidBitmap_unlockPixels(env, outputBitmap);
-    AndroidBitmap_unlockPixels(env, inputBitmap);
     LOGI("Upscale completed (%dx%d -> %dx%d, vulkan=%d)", inW, inH, outW, outH, enableVulkan ? 1 : 0);
     return 0;
 }

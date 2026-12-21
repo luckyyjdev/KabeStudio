@@ -2,7 +2,7 @@ package com.bgstudio.app.data
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -11,6 +11,7 @@ import com.bgstudio.app.domain.CropParams
 import com.bgstudio.app.domain.ImageProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -47,6 +48,11 @@ data class HistoryEntry(
         }
 }
 
+data class ImportedHistoryProject(
+    val id: String,
+    val bitmap: Bitmap
+)
+
 class HistoryRepository(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val historyKey = stringPreferencesKey("recent_history_json")
@@ -54,49 +60,134 @@ class HistoryRepository(private val context: Context) {
     private val historyDir: File
         get() = File(context.filesDir, "history").apply { if (!exists()) mkdirs() }
 
-    val historyEntries: Flow<List<HistoryEntry>> = context.historyDataStore.data.map { prefs ->
-        val raw = prefs[historyKey]
-        if (raw.isNullOrBlank()) {
-            emptyList()
-        } else {
-            runCatching { json.decodeFromString<List<HistoryEntry>>(raw) }
-                .getOrDefault(emptyList())
-                .filter { File(it.imagePath).exists() }
-                .sortedWith(
-                    compareByDescending<HistoryEntry> { it.isPinned }
-                        .thenByDescending { it.updatedAt }
-                )
+    val historyEntries: Flow<List<HistoryEntry>> = context.historyDataStore.data
+        .map { prefs ->
+            val raw = prefs[historyKey]
+            if (raw.isNullOrBlank()) {
+                emptyList()
+            } else {
+                runCatching { json.decodeFromString<List<HistoryEntry>>(raw) }
+                    .getOrDefault(emptyList())
+                    .filter { File(it.imagePath).exists() }
+                    .sortedWith(
+                        compareByDescending<HistoryEntry> { it.isPinned }
+                            .thenByDescending { it.updatedAt }
+                    )
+            }
+        }
+        .flowOn(Dispatchers.IO)
+
+    private suspend fun mutateEntries(
+        transform: (List<HistoryEntry>) -> List<HistoryEntry>
+    ) {
+        context.historyDataStore.edit { prefs ->
+            val existing = prefs[historyKey]?.let {
+                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            prefs[historyKey] = json.encodeToString(transform(existing))
         }
     }
 
     /**
-     * Save a newly imported bitmap as a permanent wallpaper project (no item cap).
+     * Single-pass import: copies the URI stream once directly to history/{id}.orig,
+     * decodes the bitmap from that file, generates the styled thumbnail, and persists the entry.
+     * Avoids reading one-shot / MIUI content URIs twice.
+     */
+    suspend fun importFromUri(
+        uri: Uri,
+        adjustments: AdjustmentParams,
+        crop: CropParams,
+        activePresetId: String?,
+        styleLabel: String
+    ): Result<ImportedHistoryProject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val id = UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val defaultName = "壁纸项目 ${SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(now))}"
+            val origFile = File(historyDir, "${id}.orig")
+            val thumbFile = File(historyDir, "${id}_thumb.jpg")
+
+            ImageIO.copyUriToFile(context, uri, origFile).getOrThrow()
+            val bitmap = ImageIO.loadBitmapFromFile(origFile).getOrElse { err ->
+                origFile.delete()
+                throw err
+            }
+
+            val thumb = ImageProcessor.renderStyledThumbnail(
+                source = bitmap,
+                adjustments = adjustments,
+                crop = crop
+            )
+            try {
+                val ok = FileOutputStream(thumbFile).use { out ->
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                if (!ok) thumbFile.delete()
+            } finally {
+                thumb.recycle()
+            }
+
+            val entry = HistoryEntry(
+                id = id,
+                name = defaultName,
+                isPinned = false,
+                imagePath = origFile.absolutePath,
+                thumbPath = thumbFile.absolutePath,
+                width = bitmap.width,
+                height = bitmap.height,
+                updatedAt = now,
+                adjustments = adjustments,
+                crop = crop,
+                activePresetId = activePresetId,
+                styleLabel = styleLabel
+            )
+            mutateEntries { existing -> listOf(entry) + existing }
+            ImportedHistoryProject(id = id, bitmap = bitmap)
+        }
+    }
+
+    /**
+     * Save a newly imported image as a permanent lossless wallpaper project.
      */
     suspend fun createEntry(
         bitmap: Bitmap,
         adjustments: AdjustmentParams,
         crop: CropParams,
         activePresetId: String?,
-        styleLabel: String
+        styleLabel: String,
+        sourceUri: Uri? = null
     ): String = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val defaultName = "壁纸项目 ${SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(now))}"
-        val imageFile = File(historyDir, "${id}.jpg")
-        val thumbFile = File(historyDir, "${id}_thumb.jpg")
 
-        FileOutputStream(imageFile).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 96, out)
+        // Prefer copying original raw bytes losslessly; fall back to lossless PNG encoding
+        val copiedOrig = sourceUri?.let { uri ->
+            val origFile = File(historyDir, "${id}.orig")
+            ImageIO.copyUriToFile(context, uri, origFile).getOrNull()
+        }
+        val imageFile = copiedOrig ?: File(historyDir, "${id}.png").also { pngFile ->
+            val ok = FileOutputStream(pngFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            if (!ok) {
+                pngFile.delete()
+                error("无法保存项目原图")
+            }
         }
 
+        val thumbFile = File(historyDir, "${id}_thumb.jpg")
         val thumb = ImageProcessor.renderStyledThumbnail(
             source = bitmap,
             adjustments = adjustments,
             crop = crop
         )
         try {
-            FileOutputStream(thumbFile).use { out ->
+            val ok = FileOutputStream(thumbFile).use { out ->
                 thumb.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            if (!ok) {
+                thumbFile.delete()
             }
         } finally {
             thumb.recycle()
@@ -117,14 +208,7 @@ class HistoryRepository(private val context: Context) {
             styleLabel = styleLabel
         )
 
-        context.historyDataStore.edit { prefs ->
-            val existing = prefs[historyKey]?.let {
-                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
-            } ?: emptyList()
-
-            prefs[historyKey] = json.encodeToString(listOf(entry) + existing)
-        }
-
+        mutateEntries { existing -> listOf(entry) + existing }
         id
     }
 
@@ -148,21 +232,18 @@ class HistoryRepository(private val context: Context) {
                     crop = crop
                 )
                 try {
-                    FileOutputStream(thumbFile).use { out ->
+                    val ok = FileOutputStream(thumbFile).use { out ->
                         styledThumb.compress(Bitmap.CompressFormat.JPEG, 88, out)
                     }
+                    if (!ok) thumbFile.delete()
                 } finally {
                     styledThumb.recycle()
                 }
             }
         }
 
-        context.historyDataStore.edit { prefs ->
-            val existing = prefs[historyKey]?.let {
-                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
-            } ?: return@edit
-
-            val updated = existing.map { entry ->
+        mutateEntries { existing ->
+            existing.map { entry ->
                 if (entry.id == id) {
                     entry.copy(
                         updatedAt = System.currentTimeMillis(),
@@ -175,33 +256,24 @@ class HistoryRepository(private val context: Context) {
                     entry
                 }
             }
-            prefs[historyKey] = json.encodeToString(updated)
         }
     }
 
     suspend fun renameEntry(id: String, newName: String) = withContext(Dispatchers.IO) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return@withContext
-        context.historyDataStore.edit { prefs ->
-            val existing = prefs[historyKey]?.let {
-                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
-            } ?: return@edit
-            val updated = existing.map { entry ->
+        mutateEntries { existing ->
+            existing.map { entry ->
                 if (entry.id == id) entry.copy(name = trimmed) else entry
             }
-            prefs[historyKey] = json.encodeToString(updated)
         }
     }
 
     suspend fun togglePinEntry(id: String) = withContext(Dispatchers.IO) {
-        context.historyDataStore.edit { prefs ->
-            val existing = prefs[historyKey]?.let {
-                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
-            } ?: return@edit
-            val updated = existing.map { entry ->
+        mutateEntries { existing ->
+            existing.map { entry ->
                 if (entry.id == id) entry.copy(isPinned = !entry.isPinned) else entry
             }
-            prefs[historyKey] = json.encodeToString(updated)
         }
     }
 
@@ -210,7 +282,8 @@ class HistoryRepository(private val context: Context) {
         if (!srcImage.exists()) return@withContext
 
         val newId = UUID.randomUUID().toString()
-        val dstImage = File(historyDir, "${newId}.jpg")
+        val ext = srcImage.extension.ifBlank { "png" }
+        val dstImage = File(historyDir, "${newId}.$ext")
         val dstThumb = File(historyDir, "${newId}_thumb.jpg")
         srcImage.copyTo(dstImage, overwrite = true)
 
@@ -228,32 +301,22 @@ class HistoryRepository(private val context: Context) {
             updatedAt = System.currentTimeMillis()
         )
 
-        context.historyDataStore.edit { prefs ->
-            val existing = prefs[historyKey]?.let {
-                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
-            } ?: emptyList()
-            prefs[historyKey] = json.encodeToString(listOf(copy) + existing)
-        }
+        mutateEntries { existing -> listOf(copy) + existing }
     }
 
     suspend fun deleteEntry(id: String) = withContext(Dispatchers.IO) {
-        context.historyDataStore.edit { prefs ->
-            val existing = prefs[historyKey]?.let {
-                runCatching { json.decodeFromString<List<HistoryEntry>>(it) }.getOrDefault(emptyList())
-            } ?: return@edit
-
-            existing.find { it.id == id }?.let { target ->
-                File(target.imagePath).delete()
-                File(target.thumbPath).delete()
-            }
-            prefs[historyKey] = json.encodeToString(existing.filterNot { it.id == id })
+        var removed: HistoryEntry? = null
+        mutateEntries { existing ->
+            removed = existing.find { it.id == id }
+            existing.filterNot { it.id == id }
+        }
+        // Delete files only after DataStore transaction succeeds
+        removed?.let { target ->
+            File(target.imagePath).delete()
+            File(target.thumbPath).delete()
         }
     }
 
-    suspend fun loadEntryBitmap(entry: HistoryEntry): Result<Bitmap> = withContext(Dispatchers.IO) {
-        runCatching {
-            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-            BitmapFactory.decodeFile(entry.imagePath, opts) ?: error("项目图片文件已丢失")
-        }
-    }
+    suspend fun loadEntryBitmap(entry: HistoryEntry): Result<Bitmap> =
+        ImageIO.loadBitmapFromFile(File(entry.imagePath))
 }

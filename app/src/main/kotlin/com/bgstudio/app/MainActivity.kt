@@ -1,6 +1,5 @@
 package com.bgstudio.app
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -12,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
@@ -35,6 +35,8 @@ import com.bgstudio.app.ui.editor.EditorViewModel
 import com.bgstudio.app.ui.home.HomeScreen
 import com.bgstudio.app.ui.projects.ProjectsScreen
 import com.bgstudio.app.ui.theme.BGStudioTheme
+import com.bgstudio.app.ui.util.ThumbnailCache
+import com.bgstudio.app.upscale.AnimeUpscaler
 
 private enum class RootDestination {
     HOME,
@@ -53,7 +55,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
-        handleIncomingShareIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingShareIntent(intent)
+        }
 
         setContent {
             BGStudioTheme {
@@ -65,15 +69,9 @@ class MainActivity : ComponentActivity() {
                 val homeSnackbarHostState = remember { SnackbarHostState() }
 
                 val imagePickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.StartActivityForResult()
-                ) { result ->
-                    val data = result.data
-                    val pickedUri: Uri? = if (result.resultCode == Activity.RESULT_OK && data != null) {
-                        data.data ?: data.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-                    } else {
-                        null
-                    }
-                    Log.d("BGStudioMain", "Picker resultCode=${result.resultCode}, uri=$pickedUri")
+                    contract = ActivityResultContracts.PickVisualMedia()
+                ) { pickedUri ->
+                    Log.d("BGStudioMain", "Picker uri=$pickedUri")
                     if (pickedUri != null) {
                         editorViewModel.loadImage(pickedUri, initialPreset = pendingPreset)
                     }
@@ -82,12 +80,9 @@ class MainActivity : ComponentActivity() {
 
                 fun launchImagePicker(preset: WallpaperPreset?) {
                     pendingPreset = preset
-                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                        type = "image/*"
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    imagePickerLauncher.launch(Intent.createChooser(intent, "选择动漫图片"))
+                    imagePickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
                 }
 
                 val isInEditor = state.isLoadingImage || state.originalBitmap != null
@@ -159,6 +154,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            AnimeUpscaler.releaseModelCache()
+            ThumbnailCache.clear()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingShareIntent(intent)
@@ -172,6 +175,8 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
+            // Clear action so configuration changes / recreations never re-import the same share intent
+            intent.action = null
             if (sharedUri != null) {
                 editorViewModel.loadImage(sharedUri)
             }

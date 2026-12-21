@@ -61,6 +61,7 @@ import com.bgstudio.app.domain.AdjustmentParams
 import com.bgstudio.app.domain.CanvasFillMode
 import com.bgstudio.app.domain.CropAspectMode
 import com.bgstudio.app.domain.CropParams
+import com.bgstudio.app.domain.UpscaleMaxCap
 import com.bgstudio.app.domain.UpscaleModelFamily
 import com.bgstudio.app.domain.UpscaleScale
 import com.bgstudio.app.domain.WallpaperPreset
@@ -517,19 +518,22 @@ fun UpscalePanel(
     activeLabel: String?,
     sourceResolution: String,
     predictedResolution: String,
+    meetsScreenSharpness: Boolean,
+    suggest4x: Boolean,
+    showContextualCapStrip: Boolean,
     isCappedByLimit: Boolean,
+    showMemoryRiskHint: Boolean,
     upscaledResolution: String?,
     telemetry: String?,
     useVulkanGpu: Boolean,
-    tilePreset: UpscaleTilePreset,
     maxOutputCap: UpscaleMaxCap,
     isUpscaling: Boolean,
     progress: Float,
+    etaText: String?,
     showCompare: Boolean,
     onSelectFamily: (UpscaleModelFamily) -> Unit,
     onSelectScale: (UpscaleScale) -> Unit,
     onSetUseVulkan: (Boolean) -> Unit,
-    onSetTilePreset: (UpscaleTilePreset) -> Unit,
     onSetMaxOutputCap: (UpscaleMaxCap) -> Unit,
     onRunUpscale: () -> Unit,
     onCancelUpscale: () -> Unit,
@@ -543,7 +547,7 @@ fun UpscalePanel(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        // 1. Prominent Resolution & Status Banner
+        // 1. Prominent Resolution & Screen-Sharpness Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -559,15 +563,16 @@ fun UpscalePanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
                         upscaledResolution != null -> "超分后实际分辨率 (${activeLabel ?: selectedScale.label})"
-                        isCappedByLimit -> "预计输出 (受 ${maxOutputCap.label} 上限约束)"
+                        isCappedByLimit -> "预计输出 (已按 ${maxOutputCap.label} 上限控图)"
+                        showMemoryRiskHint -> "预计输出 (不限上限 · 内存占用较高)"
                         else -> "预计输出分辨率 (完整 ${selectedScale.label})"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isCappedByLimit && upscaledResolution == null) Color(0xFFFBBF24) else StudioTextSecondary
+                    color = if ((isCappedByLimit || showMemoryRiskHint) && upscaledResolution == null) Color(0xFFFBBF24) else StudioTextSecondary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -589,17 +594,83 @@ fun UpscalePanel(
                     )
                 }
             }
-            if (telemetry != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            when {
+                telemetry != null -> {
+                    Text(
+                        text = telemetry,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = StudioSecondary,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(StudioSecondary.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                meetsScreenSharpness -> {
+                    Text(
+                        text = "已达本机超清 ✓",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF34D399),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFF34D399).copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                suggest4x -> {
+                    Text(
+                        text = "建议开 4x",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFBBF24),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFFFBBF24).copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        // 1b. Contextual Output Cap Strip (ONLY shown when raw output exceeds 6K or 4K cap is active)
+        if (showContextualCapStrip) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFFBBF24).copy(alpha = 0.10f))
+                    .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = telemetry,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = StudioSecondary,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(StudioSecondary.copy(alpha = 0.14f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                    text = when (maxOutputCap) {
+                        UpscaleMaxCap.CAP_4K -> "大图保护：长边 ≤ 4096"
+                        UpscaleMaxCap.CAP_6K -> "大图保护：长边 ≤ 6144"
+                        UpscaleMaxCap.UNLIMITED -> "已关闭大图保护（耗时更高）"
+                    },
+                    fontSize = 11.sp,
+                    color = Color(0xFFFDE68A),
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    UpscaleMaxCap.entries.forEach { cap ->
+                        MiniOptionChip(
+                            label = if (cap == UpscaleMaxCap.UNLIMITED) "不限" else cap.label,
+                            selected = maxOutputCap == cap,
+                            enabled = !isUpscaling,
+                            onClick = { onSetMaxOutputCap(cap) }
+                        )
+                    }
+                }
             }
         }
 
@@ -642,14 +713,14 @@ fun UpscalePanel(
             }
         }
 
-        // 3. Scale (2x / 4x) + Max Output Cap (4K / 6K / 不限制) on one crisp row
+        // 3. Single crisp row: Scale (2x / 4x) + Compute Backend (Vulkan GPU / CPU)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("倍率", fontSize = 11.sp, color = StudioTextSecondary)
@@ -663,28 +734,10 @@ fun UpscalePanel(
                 }
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("上限", fontSize = 11.sp, color = StudioTextSecondary)
-                UpscaleMaxCap.entries.forEach { cap ->
-                    MiniOptionChip(
-                        label = cap.label,
-                        selected = maxOutputCap == cap,
-                        enabled = !isUpscaling,
-                        onClick = { onSetMaxOutputCap(cap) }
-                    )
-                }
-            }
-        }
-
-        // 4. Compute Backend (Vulkan / CPU) + Tile Mode (省内存 / 均衡 / 极速)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("加速", fontSize = 11.sp, color = StudioTextSecondary)
                 MiniOptionChip(
                     label = "Vulkan GPU",
                     selected = useVulkanGpu,
@@ -697,16 +750,6 @@ fun UpscalePanel(
                     enabled = !isUpscaling,
                     onClick = { onSetUseVulkan(false) }
                 )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                UpscaleTilePreset.entries.forEach { preset ->
-                    MiniOptionChip(
-                        label = preset.label,
-                        selected = tilePreset == preset,
-                        enabled = !isUpscaling,
-                        onClick = { onSetTilePreset(preset) }
-                    )
-                }
             }
         }
 
@@ -731,7 +774,7 @@ fun UpscalePanel(
                             color = StudioPrimary
                         )
                         Text(
-                            text = "${(progress * 100).roundToInt()}%",
+                            text = if (etaText != null) "${(progress * 100).roundToInt()}% · $etaText" else "${(progress * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioTextPrimary
                         )

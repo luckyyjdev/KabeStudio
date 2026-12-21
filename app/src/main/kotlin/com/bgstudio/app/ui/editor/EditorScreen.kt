@@ -1,5 +1,9 @@
 package com.bgstudio.app.ui.editor
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -31,6 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Compare
@@ -54,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,14 +92,17 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bgstudio.app.data.ImageIO
 import com.bgstudio.app.domain.CanvasFillMode
 import com.bgstudio.app.domain.CropParams
 import com.bgstudio.app.domain.ImageProcessor
+import com.bgstudio.app.domain.UpscaleMaxCap
 import com.bgstudio.app.ui.theme.StudioObsidian
 import com.bgstudio.app.ui.theme.StudioOutline
 import com.bgstudio.app.ui.theme.StudioPrimary
@@ -101,7 +111,10 @@ import com.bgstudio.app.ui.theme.StudioSurface
 import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
+import com.bgstudio.app.ui.util.getRealScreenSizePx
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -118,8 +131,31 @@ fun EditorScreen(
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val density = LocalDensity.current
-    val deviceWidthPx = with(density) { config.screenWidthDp.dp.roundToPx() }.coerceAtLeast(1080)
-    val deviceHeightPx = with(density) { config.screenHeightDp.dp.roundToPx() }.coerceAtLeast(2400)
+    val (deviceWidthPx, deviceHeightPx) = remember(context, config.orientation, config.screenWidthDp, config.screenHeightDp) {
+        getRealScreenSizePx(context)
+    }
+
+    var pendingStorageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingStorageAction
+        pendingStorageAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            viewModel.showSnackbar("需要存储写入权限才能保存到相册")
+        }
+    }
+
+    fun runWithGalleryPermission(action: () -> Unit) {
+        if (ImageIO.hasLegacyStoragePermission(context)) {
+            action()
+        } else {
+            pendingStorageAction = action
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
 
     var showExportSheet by remember { mutableStateOf(false) }
     var isHoldingOriginal by remember { mutableStateOf(false) }
@@ -164,48 +200,84 @@ fun EditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
-                        tint = StudioTextPrimary
+                        tint = StudioTextPrimary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
                 // Simulated Preview Mode Toggle Pill
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(StudioSurfaceElevated)
-                        .border(1.dp, StudioOutline.copy(alpha = 0.6f), CircleShape)
-                        .clickable { viewModel.cyclePreviewOverlay() }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Smartphone,
-                        contentDescription = null,
-                        tint = StudioSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = state.previewOverlay.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = StudioTextPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(StudioSurfaceElevated)
+                            .border(1.dp, StudioOutline.copy(alpha = 0.6f), CircleShape)
+                            .clickable { viewModel.cyclePreviewOverlay() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Smartphone,
+                            contentDescription = null,
+                            tint = StudioSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = state.previewOverlay.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StudioTextPrimary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Undo / Redo buttons
+                    IconButton(
+                        onClick = { viewModel.undo() },
+                        enabled = state.canUndo,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = "撤销",
+                            tint = if (state.canUndo) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.redo() },
+                        enabled = state.canRedo,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = "重做",
+                            tint = if (state.canRedo) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     // Dedicated Hold-to-Compare Original button
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(if (isHoldingOriginal) StudioPrimary.copy(alpha = 0.25f) else Color.Transparent)
                             .pointerInput(Unit) {
@@ -223,17 +295,21 @@ fun EditorScreen(
                             imageVector = Icons.Rounded.Compare,
                             contentDescription = "按住对比原图",
                             tint = if (isHoldingOriginal) StudioPrimary else StudioTextSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = { viewModel.resetAll() }) {
+                    IconButton(
+                        onClick = { viewModel.resetAll() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.RestartAlt,
                             contentDescription = "重置",
-                            tint = StudioTextSecondary
+                            tint = StudioTextSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(2.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -241,21 +317,23 @@ fun EditorScreen(
                             .clickable(enabled = state.activeBitmap != null && !state.isUpscaling) {
                                 showExportSheet = true
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = "应用",
                             color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -269,18 +347,19 @@ fun EditorScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val activeBitmap = state.activeBitmap
+                val activePreview = state.activePreviewBitmap
+                val originalPreview = state.originalPreviewBitmap
                 val originalBitmap = state.originalBitmap
 
-                if (state.isLoadingImage || activeBitmap == null) {
+                if (state.isLoadingImage || activePreview == null) {
                     CircularProgressIndicator(color = StudioPrimary)
                 } else {
                     val targetRatio = ImageProcessor.targetAspectRatio(
                         mode = state.crop.aspectMode,
                         deviceWidth = deviceWidthPx,
                         deviceHeight = deviceHeightPx,
-                        sourceWidth = if (state.crop.rotationDegrees % 180 == 0) activeBitmap.width else activeBitmap.height,
-                        sourceHeight = if (state.crop.rotationDegrees % 180 == 0) activeBitmap.height else activeBitmap.width
+                        sourceWidth = if (state.crop.rotationDegrees % 180 == 0) activePreview.width else activePreview.height,
+                        sourceHeight = if (state.crop.rotationDegrees % 180 == 0) activePreview.height else activePreview.width
                     )
 
                     BoxWithConstraints(
@@ -317,15 +396,86 @@ fun EditorScreen(
                             }
                     ) {
                         val canvasWidthPx = constraints.maxWidth.toFloat()
+                        val canvasHeightPx = constraints.maxHeight.toFloat()
 
-                        val activeImageBitmap = remember(activeBitmap) { activeBitmap.asImageBitmap() }
-                        val originalImageBitmap = remember(originalBitmap) { originalBitmap?.asImageBitmap() }
+                        val activeImageBitmap = remember(activePreview) { activePreview.asImageBitmap() }
+                        val originalImageBitmap = remember(originalPreview) { originalPreview?.asImageBitmap() }
 
-                        val colorFilter = remember(state.adjustments, isHoldingOriginal) {
+                        val colorMatrixValues = remember(state.adjustments, isHoldingOriginal) {
                             if (isHoldingOriginal) null
-                            else ColorFilter.colorMatrix(
-                                ColorMatrix(ImageProcessor.buildColorMatrixValues(state.adjustments))
-                            )
+                            else ImageProcessor.buildColorMatrixValues(state.adjustments)
+                        }
+                        val colorFilter = remember(colorMatrixValues) {
+                            colorMatrixValues?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+                        }
+                        val androidColorFilter = remember(colorMatrixValues) {
+                            colorMatrixValues?.let { android.graphics.ColorMatrixColorFilter(it) }
+                        }
+
+                        // Pre-blurred fallback bitmaps for API < 31 (where Modifier.blur is a no-op)
+                        val supportsRenderEffectBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        val legacyBlurredBgBitmap by produceState<android.graphics.Bitmap?>(
+                            initialValue = null,
+                            key1 = activePreview,
+                            key2 = state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND && !supportsRenderEffectBlur
+                        ) {
+                            value = if (state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND && !supportsRenderEffectBlur) {
+                                withContext(Dispatchers.Default) {
+                                    val maxDim = 240
+                                    val scale = maxDim.toFloat() / max(activePreview.width, activePreview.height).coerceAtLeast(1)
+                                    val sw = (activePreview.width * scale).roundToInt().coerceAtLeast(32)
+                                    val sh = (activePreview.height * scale).roundToInt().coerceAtLeast(32)
+                                    val small = android.graphics.Bitmap.createScaledBitmap(activePreview, sw, sh, true)
+                                    ImageProcessor.stackBlurInPlace(small, 16)
+                                    small
+                                }
+                            } else {
+                                null
+                            }
+                        }
+
+                        val needLegacyMainBlur = !supportsRenderEffectBlur && !isHoldingOriginal && state.adjustments.blurRadius >= 0.5f
+                        val legacyBlurKey = if (needLegacyMainBlur) (state.adjustments.blurRadius * 2f).roundToInt() else 0
+                        val legacyBlurredMainImage by produceState<ImageBitmap?>(
+                            initialValue = null,
+                            key1 = activePreview,
+                            key2 = legacyBlurKey
+                        ) {
+                            value = if (legacyBlurKey > 0) {
+                                withContext(Dispatchers.Default) {
+                                    val maxDim = 600
+                                    val scale = min(1f, maxDim.toFloat() / max(activePreview.width, activePreview.height).coerceAtLeast(1))
+                                    val sw = (activePreview.width * scale).roundToInt().coerceAtLeast(32)
+                                    val sh = (activePreview.height * scale).roundToInt().coerceAtLeast(32)
+                                    val copy = android.graphics.Bitmap.createScaledBitmap(activePreview, sw, sh, true)
+                                    val r = (state.adjustments.blurRadius * (sh / 800f)).roundToInt().coerceIn(1, 45)
+                                    ImageProcessor.stackBlurInPlace(copy, r)
+                                    copy.asImageBitmap()
+                                }
+                            } else {
+                                null
+                            }
+                        }
+                        val needLegacyOrigBlur = needLegacyMainBlur && state.showUpscaleCompare && state.hasUpscaled && originalPreview != null
+                        val legacyBlurredOrigImage by produceState<ImageBitmap?>(
+                            initialValue = null,
+                            key1 = originalPreview,
+                            key2 = if (needLegacyOrigBlur) legacyBlurKey else 0
+                        ) {
+                            value = if (needLegacyOrigBlur && originalPreview != null) {
+                                withContext(Dispatchers.Default) {
+                                    val maxDim = 600
+                                    val scale = min(1f, maxDim.toFloat() / max(originalPreview.width, originalPreview.height).coerceAtLeast(1))
+                                    val sw = (originalPreview.width * scale).roundToInt().coerceAtLeast(32)
+                                    val sh = (originalPreview.height * scale).roundToInt().coerceAtLeast(32)
+                                    val copy = android.graphics.Bitmap.createScaledBitmap(originalPreview, sw, sh, true)
+                                    val r = (state.adjustments.blurRadius * (sh / 800f)).roundToInt().coerceIn(1, 45)
+                                    ImageProcessor.stackBlurInPlace(copy, r)
+                                    copy.asImageBitmap()
+                                }
+                            } else {
+                                null
+                            }
                         }
 
                         // Seamless Background Extension Layer (Mirror Blur or Atmosphere Fade)
@@ -344,25 +494,38 @@ fun EditorScreen(
                             )
                         } else if (state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND) {
                             MirrorBlurredBackgroundLayer(
-                                bitmap = activeBitmap,
+                                bitmap = if (supportsRenderEffectBlur) activePreview else (legacyBlurredBgBitmap ?: activePreview),
                                 crop = state.crop,
-                                colorFilter = colorFilter,
+                                androidColorFilter = androidColorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .blur(26.dp)
+                                    .then(if (supportsRenderEffectBlur) Modifier.blur(26.dp) else Modifier)
                             )
                         }
 
-                        val blurMod = if (!isHoldingOriginal && state.adjustments.blurRadius > 0.5f) {
-                            Modifier.blur(state.adjustments.blurRadius.dp)
+                        val blurMod = if (supportsRenderEffectBlur && !isHoldingOriginal && state.adjustments.blurRadius >= 0.5f) {
+                            val blurDp = with(density) {
+                                (state.adjustments.blurRadius * (canvasHeightPx / 800f)).coerceAtLeast(0.5f).toDp()
+                            }
+                            Modifier.blur(blurDp)
                         } else {
                             Modifier
                         }
 
                         // Main Wallpaper Layer drawn via unclipped Canvas (zero black borders on pan!)
-                        if (state.showUpscaleCompare && originalImageBitmap != null && state.hasUpscaled) {
+                        val effectiveActiveImage = if (needLegacyMainBlur && legacyBlurredMainImage != null) {
+                            legacyBlurredMainImage!!
+                        } else {
+                            activeImageBitmap
+                        }
+                        val effectiveOrigCompareImage = if (needLegacyOrigBlur && legacyBlurredOrigImage != null) {
+                            legacyBlurredOrigImage!!
+                        } else {
+                            originalImageBitmap
+                        }
+                        if (state.showUpscaleCompare && effectiveOrigCompareImage != null && state.hasUpscaled) {
                             WallpaperCanvasLayer(
-                                imageBitmap = activeImageBitmap,
+                                imageBitmap = effectiveActiveImage,
                                 crop = state.crop,
                                 colorFilter = colorFilter,
                                 modifier = Modifier
@@ -370,7 +533,7 @@ fun EditorScreen(
                                     .then(blurMod)
                             )
                             WallpaperCanvasLayer(
-                                imageBitmap = originalImageBitmap,
+                                imageBitmap = effectiveOrigCompareImage,
                                 crop = state.crop,
                                 colorFilter = colorFilter,
                                 modifier = Modifier
@@ -386,7 +549,7 @@ fun EditorScreen(
                             val displayImg = if (isHoldingOriginal && originalImageBitmap != null) {
                                 originalImageBitmap
                             } else {
-                                activeImageBitmap
+                                effectiveActiveImage
                             }
                             WallpaperCanvasLayer(
                                 imageBitmap = displayImg,
@@ -598,43 +761,61 @@ fun EditorScreen(
                         val orig = state.originalBitmap
                         val up = state.upscaledBitmap
                         val maxOut = state.maxOutputCap.maxSide
-                        val (predictedRes, isCapped) = if (orig != null) {
-                            val scale = state.selectedUpscaleScale.factor
-                            val rawW = orig.width * scale
-                            val rawH = orig.height * scale
+                        val scaleFactor = state.selectedUpscaleScale.factor
+                        val rawW = (orig?.width ?: 0) * scaleFactor
+                        val rawH = (orig?.height ?: 0) * scaleFactor
+                        val rawLongest = max(rawW, rawH)
+                        val (predW, predH, isCapped) = if (orig != null) {
                             if (maxOut != null && (rawW > maxOut || rawH > maxOut)) {
-                                val f = maxOut.toFloat() / max(rawW, rawH)
-                                "${(orig.width * f).toInt() * scale}×${(orig.height * f).toInt() * scale}" to true
+                                val f = maxOut.toFloat() / rawLongest
+                                Triple((orig.width * f).toInt() * scaleFactor, (orig.height * f).toInt() * scaleFactor, true)
                             } else {
-                                "${rawW}×${rawH}" to false
+                                Triple(rawW, rawH, false)
                             }
                         } else {
-                            "-" to false
+                            Triple(0, 0, false)
                         }
+                        val predictedRes = if (orig != null) "${predW}×${predH}" else "-"
+                        val meetsScreenSharpness = orig != null &&
+                            min(predW, predH) >= deviceWidthPx && max(predW, predH) >= deviceHeightPx
+                        val suggest4x = orig != null &&
+                            !meetsScreenSharpness &&
+                            state.selectedUpscaleScale == com.bgstudio.app.domain.UpscaleScale.X2
+                        val showContextualCapStrip = orig != null &&
+                            (rawLongest > (UpscaleMaxCap.CAP_6K.maxSide ?: 6144) ||
+                                (state.maxOutputCap == UpscaleMaxCap.CAP_4K && rawLongest > (UpscaleMaxCap.CAP_4K.maxSide ?: 4096)))
+                        val showMemoryRiskHint = orig != null &&
+                            state.maxOutputCap == UpscaleMaxCap.UNLIMITED &&
+                            rawW.toLong() * rawH.toLong() * 4L > 180L * 1024L * 1024L
                         UpscalePanel(
                             selectedFamily = state.selectedUpscaleFamily,
                             selectedScale = state.selectedUpscaleScale,
                             activeLabel = state.activeUpscaleLabel,
                             sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
                             predictedResolution = predictedRes,
+                            meetsScreenSharpness = meetsScreenSharpness,
+                            suggest4x = suggest4x,
+                            showContextualCapStrip = showContextualCapStrip,
                             isCappedByLimit = isCapped,
+                            showMemoryRiskHint = showMemoryRiskHint,
                             upscaledResolution = up?.let { "${it.width}×${it.height}" },
                             telemetry = state.upscaleTelemetry,
                             useVulkanGpu = state.useVulkanGpu,
-                            tilePreset = state.tilePreset,
                             maxOutputCap = state.maxOutputCap,
                             isUpscaling = state.isUpscaling,
                             progress = state.upscaleProgress,
+                            etaText = state.upscaleEtaText,
                             showCompare = state.showUpscaleCompare,
                             onSelectFamily = { viewModel.selectUpscaleFamily(it) },
                             onSelectScale = { viewModel.selectUpscaleScale(it) },
                             onSetUseVulkan = { viewModel.setUseVulkanGpu(it) },
-                            onSetTilePreset = { viewModel.setTilePreset(it) },
                             onSetMaxOutputCap = { viewModel.setMaxOutputCap(it) },
                             onRunUpscale = { viewModel.runUpscale() },
                             onCancelUpscale = { viewModel.cancelUpscale() },
                             onToggleCompare = { viewModel.toggleUpscaleCompare() },
-                            onSaveUpscaledRaw = { viewModel.saveUpscaledRawToGallery() },
+                            onSaveUpscaledRaw = {
+                                runWithGalleryPermission { viewModel.saveUpscaledRawToGallery() }
+                            },
                             onClearUpscaled = { viewModel.clearUpscaled() }
                         )
                     }
@@ -692,8 +873,10 @@ fun EditorScreen(
                 showExportSheet = false
             },
             onSaveGallery = { format ->
-                viewModel.saveWallpaperToGallery(format, deviceWidthPx, deviceHeightPx)
                 showExportSheet = false
+                runWithGalleryPermission {
+                    viewModel.saveWallpaperToGallery(format, deviceWidthPx, deviceHeightPx)
+                }
             }
         )
     }
@@ -706,7 +889,7 @@ fun EditorScreen(
 private fun MirrorBlurredBackgroundLayer(
     bitmap: android.graphics.Bitmap,
     crop: CropParams,
-    colorFilter: ColorFilter?,
+    androidColorFilter: android.graphics.ColorFilter?,
     modifier: Modifier = Modifier
 ) {
     val androidPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG) }
@@ -738,7 +921,7 @@ private fun MirrorBlurredBackgroundLayer(
         )
         shader.setLocalMatrix(androidMatrix)
         androidPaint.shader = shader
-        androidPaint.colorFilter = null
+        androidPaint.colorFilter = androidColorFilter
 
         drawIntoCanvas { canvas ->
             canvas.nativeCanvas.drawRect(0f, 0f, cw, ch, androidPaint)

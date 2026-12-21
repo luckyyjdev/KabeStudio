@@ -1,5 +1,6 @@
 package com.bgstudio.app.data
 
+import android.Manifest
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.ContentValues
@@ -9,11 +10,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +29,7 @@ import java.util.Locale
 
 enum class ExportFormat(val label: String, val extension: String, val mimeType: String) {
     PNG("无损 PNG", "png", "image/png"),
-    JPEG("高清 JPEG (95%)", "jpg", "image/jpeg")
+    JPEG("高清 JPEG (98%)", "jpg", "image/jpeg")
 }
 
 enum class WallpaperTarget(val label: String) {
@@ -38,6 +41,48 @@ enum class WallpaperTarget(val label: String) {
 object ImageIO {
     private const val TAG = "BGStudioImageIO"
 
+    fun needsLegacyStoragePermission(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+
+    fun hasLegacyStoragePermission(context: Context): Boolean {
+        if (!needsLegacyStoragePermission()) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    suspend fun copyUriToFile(
+        context: Context,
+        uri: Uri,
+        destFile: File
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            destFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: error("无法读取图片流 (uri=$uri)")
+            if (!destFile.exists() || destFile.length() == 0L) {
+                destFile.delete()
+                error("图片文件内容为空")
+            }
+            destFile
+        }
+    }
+
+    suspend fun loadBitmapFromFile(
+        file: File,
+        maxDimension: Int = 3840
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!file.exists() || file.length() == 0L) {
+                error("项目图片文件已丢失")
+            }
+            decodeFileWithExif(file, maxDimension)
+        }
+    }
+
     suspend fun loadBitmapFromUri(
         context: Context,
         uri: Uri,
@@ -48,51 +93,46 @@ object ImageIO {
             // Copy URI stream once to cache file so one-shot / MIUI content providers always work
             val tempFile = File(context.cacheDir, "picked_source_${System.currentTimeMillis()}.tmp")
             try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        input.copyTo(output)
-                    }
-                } ?: error("无法读取图片流 (uri=$uri)")
-
-                if (!tempFile.exists() || tempFile.length() == 0L) {
-                    error("图片文件内容为空")
-                }
-
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                    error("无法解析图片尺寸，可能是不支持的格式")
-                }
-
-                var sampleSize = 1
-                val longest = maxOf(bounds.outWidth, bounds.outHeight)
-                while (longest / sampleSize > maxDimension) {
-                    sampleSize *= 2
-                }
-
-                val decodeOptions = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-
-                val raw = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOptions)
-                    ?: error("图片解码失败")
-
-                val orientation = runCatching {
-                    ExifInterface(tempFile.absolutePath).getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL
-                    )
-                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-
-                Log.d(TAG, "Decoded bitmap ${raw.width}x${raw.height}, exif=$orientation")
-                applyExifOrientation(raw, orientation)
+                copyUriToFile(context, uri, tempFile).getOrThrow()
+                decodeFileWithExif(tempFile, maxDimension)
             } finally {
                 tempFile.delete()
             }
         }.onFailure { e ->
             Log.e(TAG, "Failed to load bitmap from uri=$uri", e)
         }
+    }
+
+    private fun decodeFileWithExif(file: File, maxDimension: Int): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            error("无法解析图片尺寸，可能是不支持的格式")
+        }
+
+        var sampleSize = 1
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (longest / sampleSize > maxDimension) {
+            sampleSize *= 2
+        }
+
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+
+        val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
+            ?: error("图片解码失败")
+
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        Log.d(TAG, "Decoded bitmap ${raw.width}x${raw.height}, exif=$orientation")
+        return applyExifOrientation(raw, orientation)
     }
 
     private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -162,6 +202,9 @@ object ImageIO {
                 }
                 "Pictures/KabeStudio/$fileName"
             } else {
+                if (!hasLegacyStoragePermission(context)) {
+                    error("缺少存储写入权限，无法保存到相册")
+                }
                 @Suppress("DEPRECATION")
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
@@ -174,6 +217,12 @@ object ImageIO {
                         error("图片编码失败")
                     }
                 }
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(file.absolutePath),
+                    arrayOf(format.mimeType),
+                    null
+                )
                 file.absolutePath
             }
         }
@@ -274,8 +323,8 @@ object ImageIO {
                 }
             }.getOrElse {
                 Intent(Intent.ACTION_ATTACH_DATA).apply {
-                    setDataAndType(contentUri, "image/png")
-                    putExtra("mimeType", "image/png")
+                    setDataAndType(contentUri, "image/jpeg")
+                    putExtra("mimeType", "image/jpeg")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }
@@ -294,8 +343,8 @@ object ImageIO {
 
             if (resolved.isEmpty()) {
                 val fallback = Intent(Intent.ACTION_ATTACH_DATA).apply {
-                    setDataAndType(contentUri, "image/png")
-                    putExtra("mimeType", "image/png")
+                    setDataAndType(contentUri, "image/jpeg")
+                    putExtra("mimeType", "image/jpeg")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.packageManager.queryIntentActivities(fallback, PackageManager.MATCH_DEFAULT_ONLY)

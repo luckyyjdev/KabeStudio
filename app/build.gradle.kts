@@ -1,8 +1,30 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val localProps = Properties().apply {
+  val f = rootProject.file("local.properties")
+  if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun signingProp(name: String): String? =
+  localProps.getProperty(name)?.takeIf { it.isNotBlank() }
+    ?: (findProperty(name) as? String)?.takeIf { it.isNotBlank() }
+    ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFilePath = signingProp("RELEASE_STORE_FILE")
+val releaseStorePassword = signingProp("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingProp("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingProp("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
+  !releaseStorePassword.isNullOrBlank() &&
+  !releaseKeyAlias.isNullOrBlank() &&
+  !releaseKeyPassword.isNullOrBlank() &&
+  file(releaseStoreFilePath).exists()
 
 android {
   namespace = "com.bgstudio.app"
@@ -12,8 +34,8 @@ android {
     applicationId = "com.kabestudio.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.0.2"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -35,12 +57,11 @@ android {
 
   signingConfigs {
     create("release") {
-      val ks = file("bgstudio-release.jks")
-      if (ks.exists()) {
-        storeFile = ks
-        storePassword = "bgstudio_release_pass"
-        keyAlias = "bgstudio"
-        keyPassword = "bgstudio_release_pass"
+      if (hasReleaseSigning) {
+        storeFile = file(releaseStoreFilePath!!)
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
       }
     }
   }
@@ -49,11 +70,7 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = if (file("bgstudio-release.jks").exists()) {
-        signingConfigs.getByName("release")
-      } else {
-        signingConfigs.getByName("debug")
-      }
+      signingConfig = signingConfigs.getByName("release")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
@@ -116,9 +133,19 @@ dependencies {
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
+}
 
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+gradle.taskGraph.whenReady {
+  val buildingRelease = allTasks.any { task ->
+    task.project == project &&
+      (task.name.equals("assembleRelease", ignoreCase = true) ||
+        task.name.equals("bundleRelease", ignoreCase = true) ||
+        task.name.equals("packageRelease", ignoreCase = true))
+  }
+  if (buildingRelease && !hasReleaseSigning) {
+    throw GradleException(
+      "Release signing is not configured. Set RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, " +
+        "RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD in local.properties or environment variables."
+    )
+  }
 }

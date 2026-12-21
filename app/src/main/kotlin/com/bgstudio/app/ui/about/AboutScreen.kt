@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +90,7 @@ import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTertiary
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
+import com.bgstudio.app.ui.util.getRealScreenSizePx
 import com.bgstudio.app.upscale.AnimeUpscaler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -115,9 +115,9 @@ fun AboutScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val config = LocalConfiguration.current
-    val density = LocalDensity.current
-    val screenW = with(density) { config.screenWidthDp.dp.roundToPx() }
-    val screenH = with(density) { config.screenHeightDp.dp.roundToPx() }
+    val (screenW, screenH) = remember(context, config.orientation, config.screenWidthDp, config.screenHeightDp) {
+        getRealScreenSizePx(context)
+    }
 
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<UpdateCheckResult.UpdateAvailable?>(null) }
@@ -447,8 +447,9 @@ fun AboutScreen(
                             isClearingCache = true
                             val freed = withContext(Dispatchers.IO) {
                                 val before = dirSize(context.cacheDir)
-                                context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-                                before
+                                clearSafeCache(context.cacheDir)
+                                val after = dirSize(context.cacheDir)
+                                (before - after).coerceAtLeast(0L)
                             }
                             refreshStorageStats()
                             isClearingCache = false
@@ -690,6 +691,29 @@ private fun InfoKvRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+private fun clearSafeCache(cacheDir: File) {
+    val now = System.currentTimeMillis()
+    val recentThresholdMs = 10 * 60 * 1000L
+    cacheDir.listFiles()?.forEach { entry ->
+        when {
+            entry.name == "shared_wallpapers" && entry.isDirectory -> {
+                // Keep recently shared wallpaper files in case system wallpaper picker is still reading them
+                entry.listFiles()?.forEach { file ->
+                    if (now - file.lastModified() > recentThresholdMs) {
+                        file.delete()
+                    }
+                }
+            }
+            entry.name.startsWith("picked_source_") && (now - entry.lastModified() <= recentThresholdMs) -> {
+                // Skip active import temp files
+            }
+            else -> {
+                entry.deleteRecursively()
+            }
+        }
     }
 }
 

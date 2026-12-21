@@ -1,5 +1,6 @@
 package com.bgstudio.app.upscale
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Bitmap
@@ -7,6 +8,8 @@ import com.bgstudio.app.domain.UpscaleModelFamily
 import com.bgstudio.app.domain.UpscaleScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -23,8 +26,12 @@ data class UpscaleResult(
 
 object AnimeUpscaler {
     private val nativeLoaded = AtomicBoolean(false)
-    private val gpuInitialized = AtomicBoolean(false)
-    private val gpuAvailable = AtomicBoolean(false)
+    private val gpuInitMutex = Mutex()
+    private val upscaleMutex = Mutex()
+    @Volatile
+    private var gpuInitialized = false
+    @Volatile
+    private var gpuAvailable = false
 
     init {
         try {
@@ -41,14 +48,24 @@ object AnimeUpscaler {
 
     suspend fun checkVulkanSupported(): Boolean = withContext(Dispatchers.Default) {
         if (!nativeLoaded.get()) return@withContext false
-        if (!gpuInitialized.get()) {
-            val ok = runCatching { nativeInitGpu() }.getOrDefault(false)
-            gpuAvailable.set(ok)
-            gpuInitialized.set(true)
+        if (!gpuInitialized) {
+            gpuInitMutex.withLock {
+                if (!gpuInitialized) {
+                    gpuAvailable = runCatching { nativeInitGpu() }.getOrDefault(false)
+                    gpuInitialized = true
+                }
+            }
         }
-        gpuAvailable.get()
+        gpuAvailable
     }
 
+    fun releaseModelCache() {
+        if (nativeLoaded.get()) {
+            runCatching { nativeReleaseCache() }
+        }
+    }
+
+    private external fun nativeReleaseCache()
     private external fun nativeInitGpu(): Boolean
     private external fun nativeUpscaleBitmap(
         assetManager: AssetManager,
@@ -63,26 +80,49 @@ object AnimeUpscaler {
         listener: UpscaleProgressListener?
     ): Int
 
+    fun chooseAutoTileSize(context: Context, useVulkan: Boolean): Int {
+        val totalRamGb = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            memInfo.totalMem / (1024L * 1024L * 1024L)
+        }.getOrDefault(6L)
+
+        return if (useVulkan) {
+            when {
+                totalRamGb >= 8L -> 256
+                totalRamGb >= 6L -> 200
+                else -> 160
+            }
+        } else {
+            if (totalRamGb <= 4L) 128 else 160
+        }
+    }
+
     suspend fun upscale(
         context: Context,
         source: Bitmap,
         family: UpscaleModelFamily,
         scale: UpscaleScale,
         preferVulkan: Boolean = true,
-        tileSizeOverride: Int = 200,
+        tileSizeOverride: Int? = null,
         maxOutputSide: Int? = 6144,
         cancelFlag: AtomicBoolean,
         onProgress: (Float) -> Unit
     ): Result<UpscaleResult> = withContext(Dispatchers.Default) {
-        runCatching {
-            if (!nativeLoaded.get()) {
-                error("本地超分引擎未能加载（当前设备架构不支持）")
-            }
+        upscaleMutex.withLock {
+            runCatching {
+                if (cancelFlag.get()) {
+                    throw CancellationException("已取消超分")
+                }
+                if (!nativeLoaded.get()) {
+                    error("本地超分引擎未能加载（当前设备架构不支持）")
+                }
 
             val startMs = System.currentTimeMillis()
             val factor = scale.factor
 
-            val safeInput = if (
+            val scaledOrSource = if (
                 maxOutputSide != null &&
                 (source.width * factor > maxOutputSide || source.height * factor > maxOutputSide)
             ) {
@@ -91,25 +131,21 @@ object AnimeUpscaler {
                 val targetH = (source.height * f).toInt().coerceAtLeast(64)
                 Bitmap.createScaledBitmap(source, targetW, targetH, true)
             } else {
-                if (source.config != Bitmap.Config.ARGB_8888) {
-                    source.copy(Bitmap.Config.ARGB_8888, false)
-                } else {
-                    source
-                }
+                source
             }
-
-            val useVulkan = if (preferVulkan) {
-                if (!gpuInitialized.get()) {
-                    val ok = nativeInitGpu()
-                    gpuAvailable.set(ok)
-                    gpuInitialized.set(true)
+            val safeInput = if (scaledOrSource.config != Bitmap.Config.ARGB_8888) {
+                val converted = scaledOrSource.copy(Bitmap.Config.ARGB_8888, false)
+                if (scaledOrSource !== source) {
+                    scaledOrSource.recycle()
                 }
-                gpuAvailable.get()
+                converted ?: error("无法转换图片为 ARGB_8888 格式")
             } else {
-                false
+                scaledOrSource
             }
 
-            val effectiveTileSize = tileSizeOverride.coerceIn(96, 400)
+            val useVulkan = if (preferVulkan) checkVulkanSupported() else false
+
+            val autoTileSize = (tileSizeOverride ?: chooseAutoTileSize(context, useVulkan)).coerceIn(96, 400)
 
             fun runPass(
                 input: Bitmap,
@@ -129,18 +165,33 @@ object AnimeUpscaler {
 
                     override fun isCancelled(): Boolean = cancelFlag.get()
                 }
-                val code = nativeUpscaleBitmap(
+                var code = nativeUpscaleBitmap(
                     assetManager = context.assets,
                     paramPath = paramPath,
                     binPath = binPath,
                     inputBitmap = input,
                     outputBitmap = out,
                     scale = passScale,
-                    tileSize = effectiveTileSize,
+                    tileSize = autoTileSize,
                     tilePad = family.tilePad,
                     useVulkan = useVulkan,
                     listener = listener
                 )
+                // Auto step-down retry on low-memory extractor failure
+                if (code == -10 && autoTileSize > 128 && !cancelFlag.get()) {
+                    code = nativeUpscaleBitmap(
+                        assetManager = context.assets,
+                        paramPath = paramPath,
+                        binPath = binPath,
+                        inputBitmap = input,
+                        outputBitmap = out,
+                        scale = passScale,
+                        tileSize = 128,
+                        tilePad = family.tilePad,
+                        useVulkan = useVulkan,
+                        listener = listener
+                    )
+                }
                 if (code == -99) {
                     out.recycle()
                     throw CancellationException("已取消超分")
@@ -169,6 +220,11 @@ object AnimeUpscaler {
                     runPass(safeInput, family.param2x, family.bin2x, 2, 0f, 1f)
                 }
 
+                if (cancelFlag.get()) {
+                    finalOutput.recycle()
+                    throw CancellationException("已取消超分")
+                }
+
                 onProgress(1f)
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 UpscaleResult(
@@ -176,9 +232,10 @@ object AnimeUpscaler {
                     usedVulkan = useVulkan,
                     elapsedMs = elapsed
                 )
-            } finally {
-                if (safeInput !== source) {
-                    safeInput.recycle()
+                } finally {
+                    if (safeInput !== source) {
+                        safeInput.recycle()
+                    }
                 }
             }
         }

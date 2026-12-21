@@ -10,6 +10,8 @@ import com.bgstudio.app.data.HistoryEntry
 import com.bgstudio.app.data.HistoryRepository
 import com.bgstudio.app.data.ImageIO
 import com.bgstudio.app.data.PresetRepository
+import com.bgstudio.app.data.UpscalePreferences
+import com.bgstudio.app.data.UserPreferencesRepository
 import com.bgstudio.app.data.WallpaperTarget
 import com.bgstudio.app.domain.AdjustmentParams
 import com.bgstudio.app.domain.BuiltInPresets
@@ -18,20 +20,23 @@ import com.bgstudio.app.domain.CropAspectMode
 import com.bgstudio.app.domain.CropParams
 import com.bgstudio.app.domain.ImageProcessor
 import com.bgstudio.app.domain.PreviewOverlayMode
+import com.bgstudio.app.domain.UpscaleMaxCap
 import com.bgstudio.app.domain.UpscaleModelFamily
 import com.bgstudio.app.domain.UpscaleScale
 import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.upscale.AnimeUpscaler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.max
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class EditorTab(val label: String) {
     PRESETS("预设"),
@@ -40,37 +45,40 @@ enum class EditorTab(val label: String) {
     UPSCALE("超分")
 }
 
-enum class UpscaleTilePreset(val label: String, val tileSize: Int) {
-    LOW_MEM("省内存", 128),
-    BALANCED("均衡", 200),
-    FAST("极速", 320)
-}
+data class EditorSnapshot(
+    val adjustments: AdjustmentParams,
+    val crop: CropParams,
+    val activePresetId: String?
+)
 
-enum class UpscaleMaxCap(val label: String, val maxSide: Int?) {
-    CAP_4K("4K", 4096),
-    CAP_6K("6K", 6144),
-    UNLIMITED("不限制", null)
+private enum class ContinuousEditSource {
+    ADJUST,
+    CROP_GESTURE
 }
 
 data class EditorUiState(
     val isLoadingImage: Boolean = false,
     val currentHistoryId: String? = null,
     val originalBitmap: Bitmap? = null,
+    val originalPreviewBitmap: Bitmap? = null,
     val upscaledBitmap: Bitmap? = null,
+    val upscaledPreviewBitmap: Bitmap? = null,
     val activeUpscaleLabel: String? = null,
     val edgeColors: Pair<Int, Int> = android.graphics.Color.BLACK to android.graphics.Color.BLACK,
     val selectedTab: EditorTab = EditorTab.ADJUST,
     val adjustments: AdjustmentParams = AdjustmentParams(),
     val crop: CropParams = CropParams(),
     val activePresetId: String? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val previewOverlay: PreviewOverlayMode = PreviewOverlayMode.NONE,
     val selectedUpscaleFamily: UpscaleModelFamily = UpscaleModelFamily.REAL_ESRGAN,
     val selectedUpscaleScale: UpscaleScale = UpscaleScale.X2,
     val useVulkanGpu: Boolean = true,
-    val tilePreset: UpscaleTilePreset = UpscaleTilePreset.BALANCED,
     val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.CAP_6K,
     val isUpscaling: Boolean = false,
     val upscaleProgress: Float = 0f,
+    val upscaleEtaText: String? = null,
     val upscaleTelemetry: String? = null,
     val showUpscaleCompare: Boolean = false,
     val isExporting: Boolean = false,
@@ -79,6 +87,9 @@ data class EditorUiState(
     val activeBitmap: Bitmap?
         get() = upscaledBitmap ?: originalBitmap
 
+    val activePreviewBitmap: Bitmap?
+        get() = upscaledPreviewBitmap ?: originalPreviewBitmap ?: activeBitmap
+
     val hasUpscaled: Boolean
         get() = upscaledBitmap != null
 }
@@ -86,6 +97,7 @@ data class EditorUiState(
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val presetRepository = PresetRepository(application)
     private val historyRepository = HistoryRepository(application)
+    private val userPrefsRepository = UserPreferencesRepository(application)
 
     val presets: StateFlow<List<WallpaperPreset>> = presetRepository.allPresets.stateIn(
         scope = viewModelScope,
@@ -102,45 +114,197 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
-    private var upscaleCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var savedUpscalePrefs = UpscalePreferences()
+    private var upscaleCancelFlag = AtomicBoolean(false)
+    private var upscaleJob: Job? = null
+    private var loadJob: Job? = null
+
+    private val undoStack = ArrayDeque<EditorSnapshot>()
+    private val redoStack = ArrayDeque<EditorSnapshot>()
+    private var lastContinuousSource: ContinuousEditSource? = null
+    private var lastContinuousEditMs: Long = 0L
+    private var lastPersistedSnapshot: EditorSnapshot? = null
+    private var lastPersistedHasUpscaled: Boolean = false
+
+    companion object {
+        private const val MAX_UNDO_STEPS = 40
+        private const val CONTINUOUS_COALESCE_MS = 450L
+    }
+
+    init {
+        viewModelScope.launch {
+            val prefs = runCatching { userPrefsRepository.upscalePreferences.first() }
+                .getOrDefault(UpscalePreferences())
+            savedUpscalePrefs = prefs
+            _uiState.update { state ->
+                state.copy(
+                    selectedUpscaleFamily = prefs.family,
+                    selectedUpscaleScale = prefs.scale,
+                    useVulkanGpu = prefs.useVulkanGpu,
+                    maxOutputCap = prefs.maxOutputCap
+                )
+            }
+        }
+    }
+
+    private fun cancelActiveUpscale() {
+        upscaleCancelFlag.set(true)
+        upscaleJob?.cancel()
+        upscaleJob = null
+    }
+
+    private fun clearUndoHistory() {
+        undoStack.clear()
+        redoStack.clear()
+        lastContinuousSource = null
+        lastContinuousEditMs = 0L
+    }
+
+    private fun EditorUiState.toSnapshot(): EditorSnapshot =
+        EditorSnapshot(adjustments = adjustments, crop = crop, activePresetId = activePresetId)
+
+    private fun pushUndoSnapshot(snapshot: EditorSnapshot) {
+        if (undoStack.lastOrNull() == snapshot) return
+        if (undoStack.size >= MAX_UNDO_STEPS) {
+            undoStack.removeFirst()
+        }
+        undoStack.addLast(snapshot)
+        redoStack.clear()
+    }
+
+    private fun applyDiscreteEdit(transform: (EditorUiState) -> EditorUiState) {
+        lastContinuousSource = null
+        lastContinuousEditMs = 0L
+        _uiState.update { state ->
+            val before = state.toSnapshot()
+            val next = transform(state)
+            if (next.toSnapshot() != before) {
+                pushUndoSnapshot(before)
+            }
+            next.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+        }
+    }
+
+    private fun applyContinuousEdit(
+        source: ContinuousEditSource,
+        transform: (EditorUiState) -> EditorUiState
+    ) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val before = state.toSnapshot()
+            val next = transform(state)
+            if (next.toSnapshot() != before) {
+                val shouldPush = lastContinuousSource != source ||
+                    (now - lastContinuousEditMs) > CONTINUOUS_COALESCE_MS
+                if (shouldPush) {
+                    pushUndoSnapshot(before)
+                }
+                lastContinuousSource = source
+                lastContinuousEditMs = now
+            }
+            next.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+        }
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        lastContinuousSource = null
+        lastContinuousEditMs = 0L
+        _uiState.update { state ->
+            val prev = undoStack.removeLastOrNull() ?: return@update state
+            redoStack.addLast(state.toSnapshot())
+            state.copy(
+                adjustments = prev.adjustments,
+                crop = prev.crop,
+                activePresetId = prev.activePresetId,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        lastContinuousSource = null
+        lastContinuousEditMs = 0L
+        _uiState.update { state ->
+            val next = redoStack.removeLastOrNull() ?: return@update state
+            undoStack.addLast(state.toSnapshot())
+            state.copy(
+                adjustments = next.adjustments,
+                crop = next.crop,
+                activePresetId = next.activePresetId,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+    }
+
+    private fun freshEditorStateWithPrefs(
+        isLoadingImage: Boolean = false,
+        currentHistoryId: String? = null,
+        originalBitmap: Bitmap? = null,
+        originalPreviewBitmap: Bitmap? = null,
+        edgeColors: Pair<Int, Int> = android.graphics.Color.BLACK to android.graphics.Color.BLACK,
+        selectedTab: EditorTab = EditorTab.ADJUST,
+        adjustments: AdjustmentParams = AdjustmentParams(),
+        crop: CropParams = CropParams(),
+        activePresetId: String? = null,
+        previewOverlay: PreviewOverlayMode = PreviewOverlayMode.NONE
+    ): EditorUiState = EditorUiState(
+        isLoadingImage = isLoadingImage,
+        currentHistoryId = currentHistoryId,
+        originalBitmap = originalBitmap,
+        originalPreviewBitmap = originalPreviewBitmap,
+        edgeColors = edgeColors,
+        selectedTab = selectedTab,
+        adjustments = adjustments,
+        crop = crop,
+        activePresetId = activePresetId,
+        previewOverlay = previewOverlay,
+        selectedUpscaleFamily = savedUpscalePrefs.family,
+        selectedUpscaleScale = savedUpscalePrefs.scale,
+        useVulkanGpu = savedUpscalePrefs.useVulkanGpu,
+        maxOutputCap = savedUpscalePrefs.maxOutputCap
+    )
 
     fun loadImage(uri: Uri, initialPreset: WallpaperPreset? = null) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingImage = true, snackbarMessage = null) }
-            val result = ImageIO.loadBitmapFromUri(getApplication(), uri)
+        cancelActiveUpscale()
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingImage = true, isUpscaling = false, upscaleEtaText = null, snackbarMessage = null) }
+            val adj = initialPreset?.adjustments ?: AdjustmentParams()
+            val crop = CropParams()
+            val styleLabel = initialPreset?.name ?: "原图"
+            val result = historyRepository.importFromUri(
+                uri = uri,
+                adjustments = adj,
+                crop = crop,
+                activePresetId = initialPreset?.id,
+                styleLabel = styleLabel
+            )
             result.fold(
-                onSuccess = { bitmap ->
-                    val edgeColors = withContext(Dispatchers.Default) {
-                        ImageProcessor.extractEdgeColors(bitmap)
+                onSuccess = { imported ->
+                    val bitmap = imported.bitmap
+                    val (edgeColors, previewBitmap) = withContext(Dispatchers.Default) {
+                        ImageProcessor.extractEdgeColors(bitmap) to ImageProcessor.createPreviewProxy(bitmap)
                     }
-                    val adj = initialPreset?.adjustments ?: AdjustmentParams()
-                    val crop = CropParams()
-                    val styleLabel = initialPreset?.name ?: "原图"
-                    val historyId = runCatching {
-                        historyRepository.createEntry(
-                            bitmap = bitmap,
-                            adjustments = adj,
-                            crop = crop,
-                            activePresetId = initialPreset?.id,
-                            styleLabel = styleLabel
-                        )
-                    }.getOrNull()
+                    clearUndoHistory()
+                    lastPersistedSnapshot = EditorSnapshot(adj, crop, initialPreset?.id)
+                    lastPersistedHasUpscaled = false
 
-                    _uiState.update { old ->
-                        old.upscaledBitmap?.recycle()
-                        old.originalBitmap?.recycle()
-                        EditorUiState(
-                            isLoadingImage = false,
-                            currentHistoryId = historyId,
-                            originalBitmap = bitmap,
-                            edgeColors = edgeColors,
-                            selectedTab = if (initialPreset != null) EditorTab.PRESETS else EditorTab.ADJUST,
-                            adjustments = adj,
-                            crop = crop,
-                            activePresetId = initialPreset?.id,
-                            previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
-                        )
-                    }
+                    _uiState.value = freshEditorStateWithPrefs(
+                        isLoadingImage = false,
+                        currentHistoryId = imported.id,
+                        originalBitmap = bitmap,
+                        originalPreviewBitmap = previewBitmap,
+                        edgeColors = edgeColors,
+                        selectedTab = if (initialPreset != null) EditorTab.PRESETS else EditorTab.ADJUST,
+                        adjustments = adj,
+                        crop = crop,
+                        activePresetId = initialPreset?.id,
+                        previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
+                    )
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -155,29 +319,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadFromHistory(entry: HistoryEntry) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingImage = true, snackbarMessage = null) }
+        cancelActiveUpscale()
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingImage = true, isUpscaling = false, upscaleEtaText = null, snackbarMessage = null) }
             val result = historyRepository.loadEntryBitmap(entry)
             result.fold(
                 onSuccess = { bitmap ->
-                    val edgeColors = withContext(Dispatchers.Default) {
-                        ImageProcessor.extractEdgeColors(bitmap)
+                    val (edgeColors, previewBitmap) = withContext(Dispatchers.Default) {
+                        ImageProcessor.extractEdgeColors(bitmap) to ImageProcessor.createPreviewProxy(bitmap)
                     }
-                    _uiState.update { old ->
-                        old.upscaledBitmap?.recycle()
-                        old.originalBitmap?.recycle()
-                        EditorUiState(
-                            isLoadingImage = false,
-                            currentHistoryId = entry.id,
-                            originalBitmap = bitmap,
-                            edgeColors = edgeColors,
-                            selectedTab = EditorTab.ADJUST,
-                            adjustments = entry.adjustments,
-                            crop = entry.crop,
-                            activePresetId = entry.activePresetId,
-                            previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
-                        )
-                    }
+                    clearUndoHistory()
+                    lastPersistedSnapshot = EditorSnapshot(entry.adjustments, entry.crop, entry.activePresetId)
+                    lastPersistedHasUpscaled = false
+
+                    _uiState.value = freshEditorStateWithPrefs(
+                        isLoadingImage = false,
+                        currentHistoryId = entry.id,
+                        originalBitmap = bitmap,
+                        originalPreviewBitmap = previewBitmap,
+                        edgeColors = edgeColors,
+                        selectedTab = EditorTab.ADJUST,
+                        adjustments = entry.adjustments,
+                        crop = entry.crop,
+                        activePresetId = entry.activePresetId,
+                        previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
+                    )
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -215,23 +382,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.activeBitmap, recycleAfter: List<Bitmap?> = emptyList()) {
+    private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.activeBitmap) {
         val state = _uiState.value
-        val id = state.currentHistoryId
+        val id = state.currentHistoryId ?: return
+        val currentSnapshot = state.toSnapshot()
+        if (currentSnapshot == lastPersistedSnapshot && state.hasUpscaled == lastPersistedHasUpscaled) {
+            return
+        }
+        lastPersistedSnapshot = currentSnapshot
+        lastPersistedHasUpscaled = state.hasUpscaled
+
         val styleLabel = presets.value.find { it.id == state.activePresetId }?.name
             ?: if (state.adjustments.isDefault) "原图" else "自定义调色"
         viewModelScope.launch {
-            if (id != null) {
-                historyRepository.updateEntry(
-                    id = id,
-                    sourceBitmap = bitmapSnapshot,
-                    adjustments = state.adjustments,
-                    crop = state.crop,
-                    activePresetId = state.activePresetId,
-                    styleLabel = styleLabel
-                )
-            }
-            recycleAfter.forEach { it?.recycle() }
+            historyRepository.updateEntry(
+                id = id,
+                sourceBitmap = bitmapSnapshot,
+                adjustments = state.adjustments,
+                crop = state.crop,
+                activePresetId = state.activePresetId,
+                styleLabel = styleLabel
+            )
         }
     }
 
@@ -253,7 +424,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateAdjustments(transform: (AdjustmentParams) -> AdjustmentParams) {
-        _uiState.update {
+        applyContinuousEdit(ContinuousEditSource.ADJUST) {
             it.copy(
                 adjustments = transform(it.adjustments),
                 activePresetId = null
@@ -262,7 +433,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyPreset(preset: WallpaperPreset) {
-        _uiState.update {
+        applyDiscreteEdit {
             it.copy(
                 adjustments = preset.adjustments,
                 activePresetId = preset.id
@@ -287,26 +458,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setAspectMode(mode: CropAspectMode) {
-        _uiState.update {
+        applyDiscreteEdit {
             it.copy(crop = it.crop.copy(aspectMode = mode, scale = 1f, offsetX = 0f, offsetY = 0f))
         }
     }
 
     fun setCanvasFillMode(mode: CanvasFillMode) {
-        _uiState.update {
+        applyDiscreteEdit {
             it.copy(crop = it.crop.copy(fillMode = mode, scale = 1f, offsetX = 0f, offsetY = 0f))
         }
     }
 
     fun rotate90() {
-        _uiState.update {
+        applyDiscreteEdit {
             val next = (it.crop.rotationDegrees + 90) % 360
             it.copy(crop = it.crop.copy(rotationDegrees = next, scale = 1f, offsetX = 0f, offsetY = 0f))
         }
     }
 
     fun toggleFlipHorizontal() {
-        _uiState.update {
+        applyDiscreteEdit {
             it.copy(crop = it.crop.copy(flipHorizontal = !it.crop.flipHorizontal))
         }
     }
@@ -320,44 +491,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         panYNorm: Float,
         canvasAspectRatio: Float
     ) {
-        _uiState.update { state ->
-            val bmp = state.activeBitmap ?: return@update state
-            val orientedW = if (state.crop.rotationDegrees % 180 == 0) bmp.width.toFloat() else bmp.height.toFloat()
-            val orientedH = if (state.crop.rotationDegrees % 180 == 0) bmp.height.toFloat() else bmp.width.toFloat()
-            val imgAspect = if (orientedH > 0f) orientedW / orientedH else canvasAspectRatio
-
-            val minScale = if (state.crop.fillMode == CanvasFillMode.CROP_FILL) 1f else 0.5f
-            val newScale = (state.crop.scale * scaleDelta).coerceIn(minScale, 5f)
-
-            val (maxOffX, maxOffY) = if (state.crop.fillMode == CanvasFillMode.CROP_FILL) {
-                // Compute rendered normalized width/height relative to canvas (1.0 x 1.0)
-                val renderedWNorm = if (imgAspect >= canvasAspectRatio) {
-                    (imgAspect / canvasAspectRatio) * newScale
-                } else {
-                    newScale
-                }
-                val renderedHNorm = if (imgAspect >= canvasAspectRatio) {
-                    newScale
-                } else {
-                    (canvasAspectRatio / imgAspect) * newScale
-                }
-                max(0f, (renderedWNorm - 1f) / 2f) to max(0f, (renderedHNorm - 1f) / 2f)
-            } else {
-                // In blur/gradient extend mode, allow gentle positioning inside the frame
-                val limit = max(0.45f, (newScale - 1f) * 0.6f + 0.45f)
-                limit to limit
-            }
-
-            val newX = (state.crop.offsetX + panXNorm).coerceIn(-maxOffX, maxOffX)
-            val newY = (state.crop.offsetY + panYNorm).coerceIn(-maxOffY, maxOffY)
-            state.copy(
-                crop = state.crop.copy(scale = newScale, offsetX = newX, offsetY = newY)
+        applyContinuousEdit(ContinuousEditSource.CROP_GESTURE) { state ->
+            val bmp = state.activeBitmap ?: return@applyContinuousEdit state
+            val updatedCrop = ImageProcessor.clampCropGesture(
+                crop = state.crop,
+                imageWidth = bmp.width,
+                imageHeight = bmp.height,
+                scaleDelta = scaleDelta,
+                panXNorm = panXNorm,
+                panYNorm = panYNorm,
+                canvasAspectRatio = canvasAspectRatio
             )
+            state.copy(crop = updatedCrop)
         }
     }
 
     fun resetCropPosition() {
-        _uiState.update {
+        applyDiscreteEdit {
             it.copy(
                 crop = it.crop.copy(scale = 1f, offsetX = 0f, offsetY = 0f),
                 snackbarMessage = "已居中复位"
@@ -366,11 +516,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetCrop() {
-        _uiState.update { it.copy(crop = CropParams()) }
+        applyDiscreteEdit { it.copy(crop = CropParams()) }
     }
 
     fun resetAll() {
-        _uiState.update {
+        applyDiscreteEdit {
             it.copy(
                 adjustments = AdjustmentParams(),
                 crop = CropParams(),
@@ -381,23 +531,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectUpscaleFamily(family: UpscaleModelFamily) {
+        savedUpscalePrefs = savedUpscalePrefs.copy(family = family)
         _uiState.update { it.copy(selectedUpscaleFamily = family) }
+        viewModelScope.launch { userPrefsRepository.setFamily(family) }
     }
 
     fun selectUpscaleScale(scale: UpscaleScale) {
+        savedUpscalePrefs = savedUpscalePrefs.copy(scale = scale)
         _uiState.update { it.copy(selectedUpscaleScale = scale) }
+        viewModelScope.launch { userPrefsRepository.setScale(scale) }
     }
 
     fun setUseVulkanGpu(enabled: Boolean) {
+        savedUpscalePrefs = savedUpscalePrefs.copy(useVulkanGpu = enabled)
         _uiState.update { it.copy(useVulkanGpu = enabled) }
-    }
-
-    fun setTilePreset(preset: UpscaleTilePreset) {
-        _uiState.update { it.copy(tilePreset = preset) }
+        viewModelScope.launch { userPrefsRepository.setUseVulkanGpu(enabled) }
     }
 
     fun setMaxOutputCap(cap: UpscaleMaxCap) {
+        savedUpscalePrefs = savedUpscalePrefs.copy(maxOutputCap = cap)
         _uiState.update { it.copy(maxOutputCap = cap) }
+        viewModelScope.launch { userPrefsRepository.setMaxOutputCap(cap) }
     }
 
     fun saveUpscaledRawToGallery() {
@@ -432,19 +586,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val source = state.originalBitmap ?: return
         if (state.isUpscaling) return
 
+        val expectedHistoryId = state.currentHistoryId
         val family = state.selectedUpscaleFamily
         val scale = state.selectedUpscaleScale
         val preferVulkan = state.useVulkanGpu
-        val tileSizeOverride = state.tilePreset.tileSize
         val maxOutputSide = state.maxOutputCap.maxSide
-        upscaleCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-        val currentFlag = upscaleCancelFlag
+        val currentFlag = AtomicBoolean(false)
+        upscaleCancelFlag = currentFlag
 
-        viewModelScope.launch {
+        upscaleJob?.cancel()
+        upscaleJob = viewModelScope.launch {
+            val startedAtMs = System.currentTimeMillis()
             _uiState.update {
                 it.copy(
                     isUpscaling = true,
                     upscaleProgress = 0.02f,
+                    upscaleEtaText = null,
                     snackbarMessage = null
                 )
             }
@@ -454,39 +611,68 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 family = family,
                 scale = scale,
                 preferVulkan = preferVulkan,
-                tileSizeOverride = tileSizeOverride,
+                tileSizeOverride = null,
                 maxOutputSide = maxOutputSide,
                 cancelFlag = currentFlag,
                 onProgress = { p ->
-                    _uiState.update { it.copy(upscaleProgress = p) }
+                    val eta = ImageProcessor.formatUpscaleEta(p, System.currentTimeMillis() - startedAtMs)
+                    _uiState.update { cur ->
+                        if (cur.originalBitmap === source && cur.currentHistoryId == expectedHistoryId && cur.isUpscaling) {
+                            cur.copy(upscaleProgress = p, upscaleEtaText = eta)
+                        } else {
+                            cur
+                        }
+                    }
                 }
             )
             result.fold(
                 onSuccess = { res ->
+                    val current = _uiState.value
+                    if (currentFlag.get() ||
+                        current.currentHistoryId != expectedHistoryId ||
+                        current.originalBitmap !== source
+                    ) {
+                        // Editor switched images or closed while the last tile finished; discard orphaned bitmap
+                        res.bitmap.recycle()
+                        return@fold
+                    }
+                    val previewProxy = withContext(Dispatchers.Default) {
+                        ImageProcessor.createPreviewProxy(res.bitmap)
+                    }
                     val accel = if (res.usedVulkan) "Vulkan GPU" else "CPU 多核"
                     val sec = String.format(java.util.Locale.US, "%.1fs", res.elapsedMs / 1000f)
                     val telemetry = "$accel · $sec"
                     _uiState.update { old ->
-                        old.upscaledBitmap?.recycle()
-                        old.copy(
-                            upscaledBitmap = res.bitmap,
-                            activeUpscaleLabel = "${family.shortName} ${scale.label}",
-                            isUpscaling = false,
-                            upscaleProgress = 1f,
-                            upscaleTelemetry = telemetry,
-                            showUpscaleCompare = true,
-                            snackbarMessage = "超分完成：${res.bitmap.width}×${res.bitmap.height} ($telemetry)"
-                        )
+                        if (old.currentHistoryId != expectedHistoryId || old.originalBitmap !== source) {
+                            old
+                        } else {
+                            old.copy(
+                                upscaledBitmap = res.bitmap,
+                                upscaledPreviewBitmap = previewProxy,
+                                activeUpscaleLabel = "${family.shortName} ${scale.label}",
+                                isUpscaling = false,
+                                upscaleProgress = 1f,
+                                upscaleEtaText = null,
+                                upscaleTelemetry = telemetry,
+                                showUpscaleCompare = true,
+                                snackbarMessage = "超分完成：${res.bitmap.width}×${res.bitmap.height} ($telemetry)"
+                            )
+                        }
                     }
                 },
                 onFailure = { err ->
                     val isCancelled = err is kotlinx.coroutines.CancellationException
-                    _uiState.update {
-                        it.copy(
-                            isUpscaling = false,
-                            upscaleProgress = 0f,
-                            snackbarMessage = if (isCancelled) "已取消超分" else (err.message ?: "超分失败")
-                        )
+                    _uiState.update { cur ->
+                        if (cur.currentHistoryId != expectedHistoryId || cur.originalBitmap !== source) {
+                            cur
+                        } else {
+                            cur.copy(
+                                isUpscaling = false,
+                                upscaleProgress = 0f,
+                                upscaleEtaText = null,
+                                snackbarMessage = if (isCancelled) "已取消超分" else (err.message ?: "超分失败")
+                            )
+                        }
                     }
                 }
             )
@@ -494,14 +680,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelUpscale() {
-        upscaleCancelFlag.set(true)
+        cancelActiveUpscale()
+        _uiState.update {
+            if (it.isUpscaling) {
+                it.copy(isUpscaling = false, upscaleProgress = 0f, upscaleEtaText = null, snackbarMessage = "已取消超分")
+            } else {
+                it
+            }
+        }
     }
 
     fun clearUpscaled() {
         _uiState.update { old ->
-            old.upscaledBitmap?.recycle()
             old.copy(
                 upscaledBitmap = null,
+                upscaledPreviewBitmap = null,
                 activeUpscaleLabel = null,
                 upscaleTelemetry = null,
                 showUpscaleCompare = false,
@@ -516,66 +709,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveWallpaperToGallery(format: ExportFormat, deviceWidth: Int, deviceHeight: Int) {
-        val state = _uiState.value
-        val source = state.activeBitmap ?: return
-        if (state.isExporting) return
-
-        persistCurrentHistory()
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true) }
-            val rendered = runCatching {
-                ImageProcessor.renderFinalWallpaper(
-                    source = source,
-                    adjustments = state.adjustments,
-                    crop = state.crop,
-                    deviceWidth = deviceWidth,
-                    deviceHeight = deviceHeight
-                )
-            }
-            rendered.fold(
-                onSuccess = { outBitmap ->
-                    try {
-                        val saveRes = ImageIO.saveToGallery(getApplication(), outBitmap, format)
-                        saveRes.fold(
-                            onSuccess = { path ->
-                                _uiState.update {
-                                    it.copy(
-                                        isExporting = false,
-                                        snackbarMessage = "已保存到相册：$path"
-                                    )
-                                }
-                            },
-                            onFailure = { err ->
-                                _uiState.update {
-                                    it.copy(
-                                        isExporting = false,
-                                        snackbarMessage = "保存失败：${err.message}"
-                                    )
-                                }
-                            }
-                        )
-                    } finally {
-                        outBitmap.recycle()
-                    }
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isExporting = false,
-                            snackbarMessage = "渲染失败：${err.message}"
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    fun prepareSystemWallpaperIntent(
+    private fun <T> renderAndExport(
         deviceWidth: Int,
         deviceHeight: Int,
-        onIntentReady: (android.content.Intent) -> Unit
+        exportAction: suspend (Bitmap) -> Result<T>,
+        onSuccess: (T) -> Unit,
+        failurePrefix: String
     ) {
         val state = _uiState.value
         val source = state.activeBitmap ?: return
@@ -597,17 +736,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             rendered.fold(
                 onSuccess = { outBitmap ->
                     try {
-                        val intentRes = ImageIO.createSystemWallpaperIntent(getApplication(), outBitmap)
-                        intentRes.fold(
-                            onSuccess = { intent ->
+                        exportAction(outBitmap).fold(
+                            onSuccess = { value ->
                                 _uiState.update { it.copy(isExporting = false) }
-                                onIntentReady(intent)
+                                onSuccess(value)
                             },
                             onFailure = { err ->
                                 _uiState.update {
                                     it.copy(
                                         isExporting = false,
-                                        snackbarMessage = "唤起系统壁纸页失败：${err.message}"
+                                        snackbarMessage = "$failurePrefix：${err.message}"
                                     )
                                 }
                             }
@@ -628,60 +766,46 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun saveWallpaperToGallery(format: ExportFormat, deviceWidth: Int, deviceHeight: Int) {
+        renderAndExport(
+            deviceWidth = deviceWidth,
+            deviceHeight = deviceHeight,
+            exportAction = { outBitmap -> ImageIO.saveToGallery(getApplication(), outBitmap, format) },
+            onSuccess = { path ->
+                _uiState.update { it.copy(snackbarMessage = "已保存到相册：$path") }
+            },
+            failurePrefix = "保存失败"
+        )
+    }
+
+    fun prepareSystemWallpaperIntent(
+        deviceWidth: Int,
+        deviceHeight: Int,
+        onIntentReady: (android.content.Intent) -> Unit
+    ) {
+        renderAndExport(
+            deviceWidth = deviceWidth,
+            deviceHeight = deviceHeight,
+            exportAction = { outBitmap -> ImageIO.createSystemWallpaperIntent(getApplication(), outBitmap) },
+            onSuccess = onIntentReady,
+            failurePrefix = "唤起系统壁纸页失败"
+        )
+    }
+
     fun applyAsWallpaper(target: WallpaperTarget, deviceWidth: Int, deviceHeight: Int) {
-        val state = _uiState.value
-        val source = state.activeBitmap ?: return
-        if (state.isExporting) return
+        renderAndExport(
+            deviceWidth = deviceWidth,
+            deviceHeight = deviceHeight,
+            exportAction = { outBitmap -> ImageIO.applyWallpaper(getApplication(), outBitmap, target) },
+            onSuccess = {
+                _uiState.update { it.copy(snackbarMessage = "已成功设为${target.label}！") }
+            },
+            failurePrefix = "设置壁纸失败"
+        )
+    }
 
-        persistCurrentHistory()
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true) }
-            val rendered = runCatching {
-                ImageProcessor.renderFinalWallpaper(
-                    source = source,
-                    adjustments = state.adjustments,
-                    crop = state.crop,
-                    deviceWidth = deviceWidth,
-                    deviceHeight = deviceHeight
-                )
-            }
-            rendered.fold(
-                onSuccess = { outBitmap ->
-                    try {
-                        val applyRes = ImageIO.applyWallpaper(getApplication(), outBitmap, target)
-                        applyRes.fold(
-                            onSuccess = {
-                                _uiState.update {
-                                    it.copy(
-                                        isExporting = false,
-                                        snackbarMessage = "已成功设为${target.label}！"
-                                    )
-                                }
-                            },
-                            onFailure = { err ->
-                                _uiState.update {
-                                    it.copy(
-                                        isExporting = false,
-                                        snackbarMessage = "设置壁纸失败：${err.message}"
-                                    )
-                                }
-                            }
-                        )
-                    } finally {
-                        outBitmap.recycle()
-                    }
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isExporting = false,
-                            snackbarMessage = "渲染失败：${err.message}"
-                        )
-                    }
-                }
-            )
-        }
+    fun showSnackbar(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
     }
 
     fun consumeSnackbar() {
@@ -689,16 +813,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeEditor() {
-        upscaleCancelFlag.set(true)
+        cancelActiveUpscale()
+        loadJob?.cancel()
         val old = _uiState.value
-        val toRecycle = listOfNotNull(old.upscaledBitmap, old.originalBitmap).distinct()
-        persistCurrentHistory(bitmapSnapshot = old.activeBitmap, recycleAfter = toRecycle)
-        _uiState.value = EditorUiState()
+        persistCurrentHistory(bitmapSnapshot = old.activeBitmap)
+        clearUndoHistory()
+        lastPersistedSnapshot = null
+        lastPersistedHasUpscaled = false
+        _uiState.value = freshEditorStateWithPrefs()
     }
 
     override fun onCleared() {
         super.onCleared()
-        _uiState.value.upscaledBitmap?.recycle()
-        _uiState.value.originalBitmap?.recycle()
+        cancelActiveUpscale()
+        loadJob?.cancel()
     }
 }

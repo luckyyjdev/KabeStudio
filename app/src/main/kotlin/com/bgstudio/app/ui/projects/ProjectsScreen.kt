@@ -1,6 +1,5 @@
 package com.bgstudio.app.ui.projects
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,7 +59,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,8 +75,7 @@ import com.bgstudio.app.ui.theme.StudioSurface
 import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.bgstudio.app.ui.util.ThumbnailCache
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -329,14 +326,12 @@ private fun ProjectGridCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val thumbBitmap = produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = ThumbnailCache.getCached(entry.thumbPath, entry.updatedAt),
         key1 = entry.thumbPath,
         key2 = entry.updatedAt
     ) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                BitmapFactory.decodeFile(entry.thumbPath)?.asImageBitmap()
-            }.getOrNull()
+        if (value == null) {
+            value = ThumbnailCache.load(entry.thumbPath, entry.updatedAt)
         }
     }
 
