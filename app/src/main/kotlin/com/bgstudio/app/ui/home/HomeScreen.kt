@@ -56,8 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgstudio.app.data.HistoryEntry
-import com.bgstudio.app.domain.BuiltInPresets
-import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.ui.theme.StudioObsidian
 import com.bgstudio.app.ui.theme.StudioOutline
 import com.bgstudio.app.ui.theme.StudioPrimary
@@ -76,7 +74,6 @@ import java.util.Locale
 fun HomeScreen(
     historyEntries: List<HistoryEntry>,
     onPickImage: () -> Unit,
-    onPickImageWithPreset: (WallpaperPreset) -> Unit,
     onOpenHistory: (HistoryEntry) -> Unit,
     onDeleteHistory: (HistoryEntry) -> Unit,
     onOpenAllProjects: () -> Unit,
@@ -263,56 +260,56 @@ fun HomeScreen(
                 }
             }
 
-            // Wallpaper Projects Strip (expandable to full Project Manager)
-            if (historyEntries.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(26.dp))
+            // Always-visible Wallpaper Projects Section (expandable to full Project Manager)
+            Spacer(modifier = Modifier.height(26.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderCopy,
-                            contentDescription = null,
-                            tint = StudioSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "我的壁纸项目",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = StudioTextPrimary
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(StudioSurfaceElevated)
-                            .border(1.dp, StudioOutline.copy(alpha = 0.5f), CircleShape)
-                            .clickable(onClick = onOpenAllProjects)
-                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "全部项目 (${historyEntries.size})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "展开全部项目",
-                            tint = StudioPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderCopy,
+                        contentDescription = null,
+                        tint = StudioSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "我的壁纸项目",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StudioTextPrimary
+                    )
                 }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(StudioSurfaceElevated)
+                        .border(1.dp, StudioOutline.copy(alpha = 0.5f), CircleShape)
+                        .clickable(onClick = onOpenAllProjects)
+                        .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "全部项目 (${historyEntries.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "展开全部项目",
+                        tint = StudioPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
 
-                Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
+            if (historyEntries.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(end = 4.dp)
@@ -325,35 +322,46 @@ fun HomeScreen(
                         )
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            // Quick Presets Row
-            Text(
-                text = "快速套用壁纸风格",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = StudioTextPrimary
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "选择风格后直接选图，立即可见壁纸效果",
-                style = MaterialTheme.typography.bodySmall,
-                color = StudioTextSecondary
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(end = 4.dp)
-            ) {
-                items(BuiltInPresets.all.drop(1)) { preset ->
-                    PresetQuickCard(
-                        preset = preset,
-                        onClick = { onPickImageWithPreset(preset) }
-                    )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(StudioSurface)
+                        .border(1.dp, StudioOutline.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .clickable(onClick = onPickImage)
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(StudioPrimary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = null,
+                            tint = StudioPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "还没有壁纸项目",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StudioTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "导入插画后将自动无损保存，随时可继续调色或超分",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary
+                        )
+                    }
                 }
             }
 
@@ -544,55 +552,6 @@ private fun HistoryCard(
                 maxLines = 1
             )
         }
-    }
-}
-
-@Composable
-private fun PresetQuickCard(
-    preset: WallpaperPreset,
-    onClick: () -> Unit
-) {
-    val swatchColors = when (preset.id) {
-        "builtin_soft_eye" -> listOf(Color(0xFF475569), Color(0xFF1E293B))
-        "builtin_dark_studio" -> listOf(Color(0xFF1E1B4B), Color(0xFF090A0F))
-        "builtin_top_dim" -> listOf(Color(0xFF0F172A), Color(0xFF3B82F6), Color(0xFF0F172A))
-        "builtin_soft_blur" -> listOf(Color(0xFF6D28D9), Color(0xFF312E81))
-        "builtin_muted_film" -> listOf(Color(0xFF52525B), Color(0xFF27272A))
-        else -> listOf(Color(0xFF0EA5E9), Color(0xFF1E1B4B))
-    }
-
-    Column(
-        modifier = Modifier
-            .width(132.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(StudioSurfaceElevated)
-            .border(1.dp, StudioOutline.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Brush.verticalGradient(swatchColors))
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = preset.name,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = StudioTextPrimary,
-            maxLines = 1
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = preset.description,
-            style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondary,
-            maxLines = 2,
-            lineHeight = 14.sp
-        )
     }
 }
 

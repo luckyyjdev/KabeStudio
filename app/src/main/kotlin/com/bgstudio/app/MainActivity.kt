@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.ui.about.AboutScreen
 import com.bgstudio.app.ui.editor.EditorScreen
 import com.bgstudio.app.ui.editor.EditorViewModel
@@ -63,7 +62,6 @@ class MainActivity : ComponentActivity() {
             BGStudioTheme {
                 val state by editorViewModel.uiState.collectAsStateWithLifecycle()
                 val historyEntries by editorViewModel.historyEntries.collectAsStateWithLifecycle()
-                var pendingPreset by remember { mutableStateOf<WallpaperPreset?>(null) }
                 var showAllProjects by remember { mutableStateOf(false) }
                 var showAbout by remember { mutableStateOf(false) }
                 val homeSnackbarHostState = remember { SnackbarHostState() }
@@ -73,13 +71,11 @@ class MainActivity : ComponentActivity() {
                 ) { pickedUri ->
                     Log.d("BGStudioMain", "Picker uri=$pickedUri")
                     if (pickedUri != null) {
-                        editorViewModel.loadImage(pickedUri, initialPreset = pendingPreset)
+                        editorViewModel.loadImage(pickedUri)
                     }
-                    pendingPreset = null
                 }
 
-                fun launchImagePicker(preset: WallpaperPreset?) {
-                    pendingPreset = preset
+                fun launchImagePicker() {
                     imagePickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
@@ -122,7 +118,7 @@ class MainActivity : ComponentActivity() {
                         RootDestination.PROJECTS -> ProjectsScreen(
                             projects = historyEntries,
                             onBack = { showAllProjects = false },
-                            onCreateNew = { launchImagePicker(null) },
+                            onCreateNew = { launchImagePicker() },
                             onOpenProject = { entry -> editorViewModel.loadFromHistory(entry) },
                             onRenameProject = { entry, newName ->
                                 editorViewModel.renameHistoryEntry(entry, newName)
@@ -134,8 +130,7 @@ class MainActivity : ComponentActivity() {
                         RootDestination.HOME -> Box(modifier = Modifier.fillMaxSize()) {
                             HomeScreen(
                                 historyEntries = historyEntries,
-                                onPickImage = { launchImagePicker(null) },
-                                onPickImageWithPreset = { preset -> launchImagePicker(preset) },
+                                onPickImage = { launchImagePicker() },
                                 onOpenHistory = { entry -> editorViewModel.loadFromHistory(entry) },
                                 onDeleteHistory = { entry -> editorViewModel.deleteHistoryEntry(entry) },
                                 onOpenAllProjects = { showAllProjects = true },
