@@ -76,9 +76,6 @@ import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
 import com.bgstudio.app.ui.util.ThumbnailCache
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private enum class ProjectFilter(val label: String) {
     ALL("全部"),
@@ -335,7 +332,7 @@ private fun ProjectGridCard(
         }
     }
 
-    val timeText = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
+    val timeText = remember(entry.updatedAt) { HistoryEntry.formatTimestamp(entry.updatedAt) }
 
     Column(
         modifier = Modifier
@@ -470,10 +467,26 @@ private fun ProjectGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.65f))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
+                if (entry.isUpscaled) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = entry.upscaleLabel ?: "已超分",
+                        color = Color(0xFF34D399),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
 
@@ -492,9 +505,13 @@ private fun ProjectGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${entry.width}×${entry.height}",
+                    text = if (entry.isUpscaled && entry.upscaledWidth > 0 && entry.upscaledHeight > 0) {
+                        "${entry.upscaledWidth}×${entry.upscaledHeight}"
+                    } else {
+                        "${entry.width}×${entry.height}"
+                    },
                     fontSize = 10.sp,
-                    color = StudioSecondary
+                    color = if (entry.isUpscaled) Color(0xFF34D399) else StudioSecondary
                 )
                 Text(
                     text = timeText,

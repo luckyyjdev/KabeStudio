@@ -36,13 +36,19 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgstudio.app.data.HistoryEntry
+import com.bgstudio.app.ui.theme.StudioError
 import com.bgstudio.app.ui.theme.StudioObsidian
 import com.bgstudio.app.ui.theme.StudioOutline
 import com.bgstudio.app.ui.theme.StudioPrimary
@@ -66,9 +73,6 @@ import com.bgstudio.app.ui.theme.StudioTertiary
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
 import com.bgstudio.app.ui.util.ThumbnailCache
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -458,7 +462,8 @@ private fun HistoryCard(
         }
     }
 
-    val timeText = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
+    val timeText = remember(entry.updatedAt) { HistoryEntry.formatTimestamp(entry.updatedAt) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -509,7 +514,7 @@ private fun HistoryCard(
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.6f))
-                    .clickable(onClick = onDelete),
+                    .clickable(onClick = { showDeleteConfirm = true }),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -519,21 +524,42 @@ private fun HistoryCard(
                     modifier = Modifier.size(13.dp)
                 )
             }
-            // Style badge
-            Text(
-                text = entry.styleLabel,
-                color = Color.White,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            // Style badge + persisted upscale indicator
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(6.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
-            )
+                    .fillMaxWidth()
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = entry.styleLabel,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+                if (entry.isUpscaled) {
+                    Text(
+                        text = "超分",
+                        color = Color(0xFF34D399),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(
@@ -552,6 +578,35 @@ private fun HistoryCard(
                 maxLines = 1
             )
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = StudioSurfaceElevated,
+            title = { Text("删除项目", color = StudioTextPrimary) },
+            text = {
+                Text(
+                    "确定要删除「${entry.displayName}」吗？原图与编辑参数将被永久清除。",
+                    color = StudioTextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("删除", color = StudioError, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消", color = StudioTextSecondary)
+                }
+            }
+        )
     }
 }
 

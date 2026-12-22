@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,9 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import com.bgstudio.app.ui.util.StudioHaptics
 import com.bgstudio.app.domain.AdjustmentParams
 import com.bgstudio.app.domain.CanvasFillMode
 import com.bgstudio.app.domain.CropAspectMode
@@ -212,8 +216,11 @@ fun PresetsPanel(
 @Composable
 fun AdjustPanel(
     adjustments: AdjustmentParams,
+    canReuseLastAdjustments: Boolean = false,
+    onReuseLastAdjustments: () -> Unit = {},
     onUpdate: ((AdjustmentParams) -> AdjustmentParams) -> Unit
 ) {
+    val view = LocalView.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -222,9 +229,45 @@ fun AdjustPanel(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        if (canReuseLastAdjustments) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(StudioPrimary.copy(alpha = 0.16f))
+                        .border(1.dp, StudioPrimary.copy(alpha = 0.55f), CircleShape)
+                        .clickable {
+                            StudioHaptics.confirmAction(view)
+                            onReuseLastAdjustments()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        tint = StudioPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "复用上次调色",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioTextPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
         StudioSliderRow(
             label = "暗色遮罩 (最稳压暗)",
             value = adjustments.dimAlpha,
+            defaultValue = 0f,
             valueRange = 0f..0.85f,
             displayValue = "${(adjustments.dimAlpha * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(dimAlpha = v) } },
@@ -233,6 +276,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "四周暗角 (突出中心人物)",
             value = adjustments.vignetteAlpha,
+            defaultValue = 0f,
             valueRange = 0f..0.90f,
             displayValue = "${(adjustments.vignetteAlpha * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(vignetteAlpha = v) } },
@@ -241,6 +285,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "亮度",
             value = adjustments.brightness,
+            defaultValue = 0f,
             valueRange = -0.55f..0.35f,
             displayValue = "${(adjustments.brightness * 100).roundToInt()}",
             onValueChange = { v -> onUpdate { it.copy(brightness = v) } },
@@ -249,6 +294,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "对比度 (拉低更灰柔)",
             value = adjustments.contrast,
+            defaultValue = 1f,
             valueRange = 0.45f..1.5f,
             displayValue = "${(adjustments.contrast * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(contrast = v) } },
@@ -257,6 +303,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "饱和度 (拉低防刺眼)",
             value = adjustments.saturation,
+            defaultValue = 1f,
             valueRange = 0f..1.5f,
             displayValue = "${(adjustments.saturation * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(saturation = v) } },
@@ -265,6 +312,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "色温 (冷 ← → 暖)",
             value = adjustments.temperature,
+            defaultValue = 0f,
             valueRange = -0.5f..0.5f,
             displayValue = when {
                 adjustments.temperature > 0.02f -> "暖 +${(adjustments.temperature * 100).roundToInt()}"
@@ -277,6 +325,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "顶部渐变压暗 (时间/状态栏)",
             value = adjustments.topGradientAlpha,
+            defaultValue = 0f,
             valueRange = 0f..0.95f,
             displayValue = "${(adjustments.topGradientAlpha * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(topGradientAlpha = v) } },
@@ -286,6 +335,7 @@ fun AdjustPanel(
             StudioSliderRow(
                 label = "  ↳ 顶部渐变范围",
                 value = adjustments.topGradientHeight,
+                defaultValue = 0.28f,
                 valueRange = 0.1f..0.6f,
                 displayValue = "${(adjustments.topGradientHeight * 100).roundToInt()}%",
                 onValueChange = { v -> onUpdate { it.copy(topGradientHeight = v) } },
@@ -295,6 +345,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "底部渐变压暗 (Dock 栏)",
             value = adjustments.bottomGradientAlpha,
+            defaultValue = 0f,
             valueRange = 0f..0.95f,
             displayValue = "${(adjustments.bottomGradientAlpha * 100).roundToInt()}%",
             onValueChange = { v -> onUpdate { it.copy(bottomGradientAlpha = v) } },
@@ -304,6 +355,7 @@ fun AdjustPanel(
             StudioSliderRow(
                 label = "  ↳ 底部渐变范围",
                 value = adjustments.bottomGradientHeight,
+                defaultValue = 0.25f,
                 valueRange = 0.1f..0.6f,
                 displayValue = "${(adjustments.bottomGradientHeight * 100).roundToInt()}%",
                 onValueChange = { v -> onUpdate { it.copy(bottomGradientHeight = v) } },
@@ -313,6 +365,7 @@ fun AdjustPanel(
         StudioSliderRow(
             label = "轻微高斯模糊",
             value = adjustments.blurRadius,
+            defaultValue = 0f,
             valueRange = 0f..22f,
             displayValue = "${adjustments.blurRadius.roundToInt()}px",
             onValueChange = { v -> onUpdate { it.copy(blurRadius = v) } },
@@ -325,11 +378,21 @@ fun AdjustPanel(
 private fun StudioSliderRow(
     label: String,
     value: Float,
+    defaultValue: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     displayValue: String,
     onValueChange: (Float) -> Unit,
     onReset: () -> Unit
 ) {
+    val view = LocalView.current
+    val rangeSpan = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-4f)
+    val snapThreshold = rangeSpan * 0.032f
+    val hasInteriorDefault = defaultValue > valueRange.start + 1e-4f && defaultValue < valueRange.endInclusive - 1e-4f
+    val tickCount = 20
+    val currentBucket = (((value - valueRange.start) / rangeSpan) * tickCount).roundToInt().coerceIn(0, tickCount)
+    val defaultBucket = (((defaultValue - valueRange.start) / rangeSpan) * tickCount).roundToInt().coerceIn(0, tickCount)
+    var lastTickBucket by remember(label) { mutableIntStateOf(currentBucket) }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -344,14 +407,54 @@ private fun StudioSliderRow(
             Text(
                 text = displayValue,
                 style = MaterialTheme.typography.labelMedium,
-                color = StudioTextPrimary,
+                color = if (abs(value - defaultValue) > 1e-3f) StudioPrimary else StudioTextPrimary,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(onClick = onReset)
+                modifier = Modifier.clickable {
+                    StudioHaptics.confirmAction(view)
+                    onReset()
+                }
             )
         }
         Slider(
             value = value,
-            onValueChange = onValueChange,
+            onValueChange = { raw ->
+                val snapped = if (hasInteriorDefault && abs(raw - defaultValue) <= snapThreshold) {
+                    defaultValue
+                } else {
+                    raw
+                }
+                val newBucket = (((snapped - valueRange.start) / rangeSpan) * tickCount)
+                    .roundToInt()
+                    .coerceIn(0, tickCount)
+
+                val crossedDefault = hasInteriorDefault &&
+                    ((value < defaultValue - 1e-4f && snapped > defaultValue + 1e-4f) ||
+                        (value > defaultValue + 1e-4f && snapped < defaultValue - 1e-4f))
+                val hitDefault = (abs(snapped - defaultValue) <= 1e-4f && abs(value - defaultValue) > 1e-4f) || crossedDefault
+                val hitStart = snapped <= valueRange.start + 1e-4f && value > valueRange.start + 1e-4f
+                val hitEnd = snapped >= valueRange.endInclusive - 1e-4f && value < valueRange.endInclusive - 1e-4f
+
+                when {
+                    hitStart || hitEnd -> {
+                        StudioHaptics.sliderBoundaryBump(view)
+                        lastTickBucket = newBucket
+                    }
+                    hitDefault -> {
+                        StudioHaptics.sliderDefaultDetent(view)
+                        lastTickBucket = newBucket
+                    }
+                    newBucket != lastTickBucket -> {
+                        // Keep a quiet 1-step buffer right next to center detent and ends so they pop cleanly
+                        val nearBoundary = newBucket == 0 || newBucket == tickCount
+                        val nearDefault = hasInteriorDefault && abs(newBucket - defaultBucket) <= 1
+                        if (!nearBoundary && !nearDefault) {
+                            StudioHaptics.sliderStepTick(view)
+                        }
+                        lastTickBucket = newBucket
+                    }
+                }
+                onValueChange(snapped)
+            },
             valueRange = valueRange,
             modifier = Modifier
                 .fillMaxWidth()

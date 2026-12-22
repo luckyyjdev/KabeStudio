@@ -83,26 +83,6 @@ object ImageIO {
         }
     }
 
-    suspend fun loadBitmapFromUri(
-        context: Context,
-        uri: Uri,
-        maxDimension: Int = 3840
-    ): Result<Bitmap> = withContext(Dispatchers.IO) {
-        runCatching {
-            Log.d(TAG, "Loading bitmap from uri=$uri")
-            // Copy URI stream once to cache file so one-shot / MIUI content providers always work
-            val tempFile = File(context.cacheDir, "picked_source_${System.currentTimeMillis()}.tmp")
-            try {
-                copyUriToFile(context, uri, tempFile).getOrThrow()
-                decodeFileWithExif(tempFile, maxDimension)
-            } finally {
-                tempFile.delete()
-            }
-        }.onFailure { e ->
-            Log.e(TAG, "Failed to load bitmap from uri=$uri", e)
-        }
-    }
-
     private fun decodeFileWithExif(file: File, maxDimension: Int): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)

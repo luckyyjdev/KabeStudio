@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -37,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bgstudio.app.data.ExportFormat
 import com.bgstudio.app.data.WallpaperTarget
 import com.bgstudio.app.ui.theme.StudioOutline
@@ -51,6 +54,7 @@ import com.bgstudio.app.ui.theme.StudioTextSecondary
 @Composable
 fun ExportBottomSheet(
     isExporting: Boolean,
+    preferredFormat: ExportFormat = ExportFormat.JPEG,
     onDismiss: () -> Unit,
     onOpenSystemWallpaper: () -> Unit,
     onApplyWallpaper: (WallpaperTarget) -> Unit,
@@ -181,6 +185,8 @@ fun ExportBottomSheet(
                         icon = Icons.Rounded.SaveAlt,
                         accent = StudioSecondary,
                         title = "极速高清 JPEG",
+                        badge = if (preferredFormat == ExportFormat.JPEG) "常用" else null,
+                        highlighted = preferredFormat == ExportFormat.JPEG,
                         onClick = { onSaveGallery(ExportFormat.JPEG) }
                     )
                     ExportActionCard(
@@ -188,6 +194,8 @@ fun ExportBottomSheet(
                         icon = Icons.Rounded.SaveAlt,
                         accent = StudioPrimary,
                         title = "无损 PNG (较慢)",
+                        badge = if (preferredFormat == ExportFormat.PNG) "常用" else null,
+                        highlighted = preferredFormat == ExportFormat.PNG,
                         onClick = { onSaveGallery(ExportFormat.PNG) }
                     )
                 }
@@ -204,29 +212,50 @@ private fun ExportActionCard(
     icon: ImageVector,
     accent: Color,
     title: String,
+    badge: String? = null,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
-    Column(
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(StudioSurfaceElevated)
-            .border(1.dp, StudioOutline.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+            .background(if (highlighted) accent.copy(alpha = 0.12f) else StudioSurfaceElevated)
+            .border(
+                width = if (highlighted) 1.5.dp else 1.dp,
+                color = if (highlighted) accent.copy(alpha = 0.85f) else StudioOutline.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(16.dp)
+            )
             .clickable(onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = StudioTextPrimary
-        )
+        if (badge != null) {
+            Text(
+                text = badge,
+                color = Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.85f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = StudioTextPrimary
+            )
+        }
     }
 }

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import com.bgstudio.app.domain.ImageProcessor
 import com.bgstudio.app.domain.UpscaleModelFamily
 import com.bgstudio.app.domain.UpscaleScale
 import kotlinx.coroutines.CancellationException
@@ -122,14 +123,14 @@ object AnimeUpscaler {
             val startMs = System.currentTimeMillis()
             val factor = scale.factor
 
-            val scaledOrSource = if (
-                maxOutputSide != null &&
-                (source.width * factor > maxOutputSide || source.height * factor > maxOutputSide)
-            ) {
-                val f = maxOutputSide.toFloat() / maxOf(source.width * factor, source.height * factor)
-                val targetW = (source.width * f).toInt().coerceAtLeast(64)
-                val targetH = (source.height * f).toInt().coerceAtLeast(64)
-                Bitmap.createScaledBitmap(source, targetW, targetH, true)
+            val plan = ImageProcessor.computeUpscalePlan(
+                sourceWidth = source.width,
+                sourceHeight = source.height,
+                scaleFactor = factor,
+                maxOutputSide = maxOutputSide
+            )
+            val scaledOrSource = if (plan.isCapped) {
+                Bitmap.createScaledBitmap(source, plan.inputWidth, plan.inputHeight, true)
             } else {
                 source
             }
@@ -143,9 +144,7 @@ object AnimeUpscaler {
                 scaledOrSource
             }
 
-            val useVulkan = if (preferVulkan) checkVulkanSupported() else false
-
-            val autoTileSize = (tileSizeOverride ?: chooseAutoTileSize(context, useVulkan)).coerceIn(96, 400)
+            var activeUseVulkan = if (preferVulkan) checkVulkanSupported() else false
 
             fun runPass(
                 input: Bitmap,
@@ -165,32 +164,56 @@ object AnimeUpscaler {
 
                     override fun isCancelled(): Boolean = cancelFlag.get()
                 }
-                var code = nativeUpscaleBitmap(
-                    assetManager = context.assets,
-                    paramPath = paramPath,
-                    binPath = binPath,
-                    inputBitmap = input,
-                    outputBitmap = out,
-                    scale = passScale,
-                    tileSize = autoTileSize,
-                    tilePad = family.tilePad,
-                    useVulkan = useVulkan,
-                    listener = listener
-                )
-                // Auto step-down retry on low-memory extractor failure
-                if (code == -10 && autoTileSize > 128 && !cancelFlag.get()) {
-                    code = nativeUpscaleBitmap(
+                val initialTileSize = (tileSizeOverride ?: chooseAutoTileSize(context, activeUseVulkan)).coerceIn(96, 400)
+                val code = try {
+                    var resultCode = nativeUpscaleBitmap(
                         assetManager = context.assets,
                         paramPath = paramPath,
                         binPath = binPath,
                         inputBitmap = input,
                         outputBitmap = out,
                         scale = passScale,
-                        tileSize = 128,
+                        tileSize = initialTileSize,
                         tilePad = family.tilePad,
-                        useVulkan = useVulkan,
+                        useVulkan = activeUseVulkan,
                         listener = listener
                     )
+                    // Auto step-down retry on low-memory extractor failure
+                    if (resultCode == -10 && initialTileSize > 128 && !cancelFlag.get()) {
+                        resultCode = nativeUpscaleBitmap(
+                            assetManager = context.assets,
+                            paramPath = paramPath,
+                            binPath = binPath,
+                            inputBitmap = input,
+                            outputBitmap = out,
+                            scale = passScale,
+                            tileSize = 128,
+                            tilePad = family.tilePad,
+                            useVulkan = activeUseVulkan,
+                            listener = listener
+                        )
+                    }
+                    // Automatic CPU fallback if Vulkan extractor still fails (driver bug / VRAM exhaustion)
+                    if (resultCode == -10 && activeUseVulkan && !cancelFlag.get()) {
+                        activeUseVulkan = false
+                        val cpuTileSize = (tileSizeOverride ?: chooseAutoTileSize(context, false)).coerceIn(96, 400)
+                        resultCode = nativeUpscaleBitmap(
+                            assetManager = context.assets,
+                            paramPath = paramPath,
+                            binPath = binPath,
+                            inputBitmap = input,
+                            outputBitmap = out,
+                            scale = passScale,
+                            tileSize = cpuTileSize,
+                            tilePad = family.tilePad,
+                            useVulkan = false,
+                            listener = listener
+                        )
+                    }
+                    resultCode
+                } catch (t: Throwable) {
+                    out.recycle()
+                    throw t
                 }
                 if (code == -99) {
                     out.recycle()
@@ -229,7 +252,7 @@ object AnimeUpscaler {
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 UpscaleResult(
                     bitmap = finalOutput,
-                    usedVulkan = useVulkan,
+                    usedVulkan = activeUseVulkan,
                     elapsedMs = elapsed
                 )
                 } finally {
@@ -237,6 +260,8 @@ object AnimeUpscaler {
                         safeInput.recycle()
                     }
                 }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
             }
         }
     }

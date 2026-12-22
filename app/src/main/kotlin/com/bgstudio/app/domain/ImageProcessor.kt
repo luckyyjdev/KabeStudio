@@ -745,4 +745,50 @@ object ImageProcessor {
 
         bitmap.setPixels(pix, 0, w, 0, 0, w, h)
     }
+
+    data class UpscalePlan(
+        val inputWidth: Int,
+        val inputHeight: Int,
+        val outputWidth: Int,
+        val outputHeight: Int,
+        val isCapped: Boolean
+    )
+
+    /**
+     * Compute exact pre-scaled input dimensions and final output dimensions for AI upscaling,
+     * shared by both AnimeUpscaler and the Upscale UI panel so predicted resolution matches 1:1.
+     */
+    fun computeUpscalePlan(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        scaleFactor: Int,
+        maxOutputSide: Int?
+    ): UpscalePlan {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || scaleFactor <= 0) {
+            return UpscalePlan(0, 0, 0, 0, false)
+        }
+        val rawW = sourceWidth * scaleFactor
+        val rawH = sourceHeight * scaleFactor
+        val rawLongest = max(rawW, rawH)
+        return if (maxOutputSide != null && (rawW > maxOutputSide || rawH > maxOutputSide)) {
+            val f = maxOutputSide.toFloat() / rawLongest
+            val targetInW = (sourceWidth * f).toInt().coerceAtLeast(64)
+            val targetInH = (sourceHeight * f).toInt().coerceAtLeast(64)
+            UpscalePlan(
+                inputWidth = targetInW,
+                inputHeight = targetInH,
+                outputWidth = targetInW * scaleFactor,
+                outputHeight = targetInH * scaleFactor,
+                isCapped = true
+            )
+        } else {
+            UpscalePlan(
+                inputWidth = sourceWidth,
+                inputHeight = sourceHeight,
+                outputWidth = rawW,
+                outputHeight = rawH,
+                isCapped = false
+            )
+        }
+    }
 }

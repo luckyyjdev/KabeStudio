@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,8 +63,8 @@ class MainActivity : ComponentActivity() {
             BGStudioTheme {
                 val state by editorViewModel.uiState.collectAsStateWithLifecycle()
                 val historyEntries by editorViewModel.historyEntries.collectAsStateWithLifecycle()
-                var showAllProjects by remember { mutableStateOf(false) }
-                var showAbout by remember { mutableStateOf(false) }
+                var showAllProjects by rememberSaveable { mutableStateOf(false) }
+                var showAbout by rememberSaveable { mutableStateOf(false) }
                 val homeSnackbarHostState = remember { SnackbarHostState() }
 
                 val imagePickerLauncher = rememberLauncherForActivityResult(

@@ -141,4 +141,24 @@ class ImageProcessorTest {
         assertEquals("约剩 1分30秒", ImageProcessor.formatUpscaleEta(0.25f, 30_000L))
         assertEquals("约剩 2分", ImageProcessor.formatUpscaleEta(0.5f, 120_000L))
     }
+
+    @Test
+    fun computeUpscalePlan_handlesUncappedCappedAndExtremeAspectRatio() {
+        val uncapped = ImageProcessor.computeUpscalePlan(1000, 1500, scaleFactor = 2, maxOutputSide = 6144)
+        assertEquals(ImageProcessor.UpscalePlan(1000, 1500, 2000, 3000, isCapped = false), uncapped)
+
+        val capped = ImageProcessor.computeUpscalePlan(2000, 3000, scaleFactor = 4, maxOutputSide = 6144)
+        assertTrue(capped.isCapped)
+        assertEquals(1024, capped.inputWidth)
+        assertEquals(1536, capped.inputHeight)
+        assertEquals(4096, capped.outputWidth)
+        assertEquals(6144, capped.outputHeight)
+
+        // Extreme aspect ratio: short side must clamp to >= 64 before scaling
+        val extreme = ImageProcessor.computeUpscalePlan(100, 10000, scaleFactor = 4, maxOutputSide = 4096)
+        assertTrue(extreme.isCapped)
+        assertEquals(64, extreme.inputWidth)
+        assertEquals(256, extreme.outputWidth)
+        assertEquals(4096, extreme.outputHeight)
+    }
 }

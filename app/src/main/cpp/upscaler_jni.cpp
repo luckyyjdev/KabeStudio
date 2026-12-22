@@ -261,6 +261,7 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
                 jboolean cancelled = env->CallBooleanMethod(listener, isCancelledMethod);
                 if (env->ExceptionCheck()) {
                     LOGE("Exception thrown in isCancelled callback");
+                    env->ExceptionClear();
                     return -98;
                 }
                 if (cancelled == JNI_TRUE) {
@@ -342,6 +343,7 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
                 env->CallVoidMethod(listener, onProgressMethod, progress);
                 if (env->ExceptionCheck()) {
                     LOGE("Exception thrown in onProgress callback");
+                    env->ExceptionClear();
                     return -98;
                 }
             }

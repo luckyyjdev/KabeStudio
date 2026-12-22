@@ -111,6 +111,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = emptyList()
     )
 
+    val preferredExportFormat: StateFlow<ExportFormat> = userPrefsRepository.lastExportFormat.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = ExportFormat.JPEG
+    )
+
+    val lastUsedAdjustments: StateFlow<AdjustmentParams?> = userPrefsRepository.lastUsedAdjustments.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = null
+    )
+
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
@@ -124,7 +136,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var lastContinuousSource: ContinuousEditSource? = null
     private var lastContinuousEditMs: Long = 0L
     private var lastPersistedSnapshot: EditorSnapshot? = null
-    private var lastPersistedHasUpscaled: Boolean = false
 
     companion object {
         private const val MAX_UNDO_STEPS = 40
@@ -291,7 +302,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     clearUndoHistory()
                     lastPersistedSnapshot = EditorSnapshot(adj, crop, initialPreset?.id)
-                    lastPersistedHasUpscaled = false
 
                     _uiState.value = freshEditorStateWithPrefs(
                         isLoadingImage = false,
@@ -326,12 +336,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val result = historyRepository.loadEntryBitmap(entry)
             result.fold(
                 onSuccess = { bitmap ->
-                    val (edgeColors, previewBitmap) = withContext(Dispatchers.Default) {
-                        ImageProcessor.extractEdgeColors(bitmap) to ImageProcessor.createPreviewProxy(bitmap)
+                    val restoredUpscaled = historyRepository.loadEntryUpscaledBitmap(entry)?.getOrNull()
+                    val (edgeColors, previewBitmap, upscaledPreview) = withContext(Dispatchers.Default) {
+                        val edges = ImageProcessor.extractEdgeColors(bitmap)
+                        val origPrev = ImageProcessor.createPreviewProxy(bitmap)
+                        val upPrev = restoredUpscaled?.let { ImageProcessor.createPreviewProxy(it) }
+                        Triple(edges, origPrev, upPrev)
                     }
                     clearUndoHistory()
                     lastPersistedSnapshot = EditorSnapshot(entry.adjustments, entry.crop, entry.activePresetId)
-                    lastPersistedHasUpscaled = false
 
                     _uiState.value = freshEditorStateWithPrefs(
                         isLoadingImage = false,
@@ -344,6 +357,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         crop = entry.crop,
                         activePresetId = entry.activePresetId,
                         previewOverlay = PreviewOverlayMode.HOME_LIGHT_TEXT
+                    ).copy(
+                        upscaledBitmap = restoredUpscaled,
+                        upscaledPreviewBitmap = upscaledPreview,
+                        activeUpscaleLabel = if (restoredUpscaled != null) (entry.upscaleLabel ?: "已超分") else null,
+                        upscaleTelemetry = if (restoredUpscaled != null) "已恢复上次超分结果" else null
                     )
                 },
                 onFailure = { err ->
@@ -382,15 +400,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.activeBitmap) {
+    private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.originalBitmap) {
         val state = _uiState.value
         val id = state.currentHistoryId ?: return
         val currentSnapshot = state.toSnapshot()
-        if (currentSnapshot == lastPersistedSnapshot && state.hasUpscaled == lastPersistedHasUpscaled) {
+        if (currentSnapshot == lastPersistedSnapshot) {
             return
         }
         lastPersistedSnapshot = currentSnapshot
-        lastPersistedHasUpscaled = state.hasUpscaled
 
         val styleLabel = presets.value.find { it.id == state.activePresetId }?.name
             ?: if (state.adjustments.isDefault) "原图" else "自定义调色"
@@ -437,6 +454,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 adjustments = preset.adjustments,
                 activePresetId = preset.id
+            )
+        }
+    }
+
+    fun applyLastUsedAdjustments() {
+        val last = lastUsedAdjustments.value ?: return
+        applyDiscreteEdit {
+            it.copy(
+                adjustments = last,
+                activePresetId = null,
+                snackbarMessage = "已复用上次调色参数"
             )
         }
     }
@@ -599,6 +627,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val startedAtMs = System.currentTimeMillis()
             _uiState.update {
                 it.copy(
+                    // Release previous upscaled bitmap reference before starting a new pass to avoid 3x memory peak
+                    upscaledBitmap = null,
+                    upscaledPreviewBitmap = null,
+                    activeUpscaleLabel = null,
+                    upscaleTelemetry = null,
+                    showUpscaleCompare = false,
                     isUpscaling = true,
                     upscaleProgress = 0.02f,
                     upscaleEtaText = null,
@@ -639,13 +673,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val previewProxy = withContext(Dispatchers.Default) {
                         ImageProcessor.createPreviewProxy(res.bitmap)
                     }
-                    val accel = if (res.usedVulkan) "Vulkan GPU" else "CPU 多核"
+                    val accel = when {
+                        res.usedVulkan -> "Vulkan GPU"
+                        preferVulkan -> "CPU 多核（Vulkan 自动回退）"
+                        else -> "CPU 多核"
+                    }
                     val sec = String.format(java.util.Locale.US, "%.1fs", res.elapsedMs / 1000f)
                     val telemetry = "$accel · $sec"
+                    var applied = false
                     _uiState.update { old ->
-                        if (old.currentHistoryId != expectedHistoryId || old.originalBitmap !== source) {
+                        if (currentFlag.get() ||
+                            old.currentHistoryId != expectedHistoryId ||
+                            old.originalBitmap !== source
+                        ) {
                             old
                         } else {
+                            applied = true
                             old.copy(
                                 upscaledBitmap = res.bitmap,
                                 upscaledPreviewBitmap = previewProxy,
@@ -656,6 +699,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                 upscaleTelemetry = telemetry,
                                 showUpscaleCompare = true,
                                 snackbarMessage = "超分完成：${res.bitmap.width}×${res.bitmap.height} ($telemetry)"
+                            )
+                        }
+                    }
+                    if (!applied) {
+                        if (previewProxy !== res.bitmap) {
+                            previewProxy.recycle()
+                        }
+                        res.bitmap.recycle()
+                    } else if (expectedHistoryId != null) {
+                        val label = "${family.shortName} ${scale.label}"
+                        viewModelScope.launch {
+                            historyRepository.saveUpscaledResult(
+                                id = expectedHistoryId,
+                                bitmap = res.bitmap,
+                                label = label
                             )
                         }
                     }
@@ -691,6 +749,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearUpscaled() {
+        val historyId = _uiState.value.currentHistoryId
         _uiState.update { old ->
             old.copy(
                 upscaledBitmap = null,
@@ -700,6 +759,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 showUpscaleCompare = false,
                 snackbarMessage = "已恢复原始分辨率"
             )
+        }
+        if (historyId != null) {
+            viewModelScope.launch {
+                historyRepository.clearUpscaledResult(historyId)
+            }
         }
     }
 
@@ -721,6 +785,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (state.isExporting) return
 
         persistCurrentHistory()
+        if (!state.adjustments.isDefault) {
+            viewModelScope.launch { userPrefsRepository.setLastUsedAdjustments(state.adjustments) }
+        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true) }
@@ -732,6 +799,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     deviceWidth = deviceWidth,
                     deviceHeight = deviceHeight
                 )
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
             }
             rendered.fold(
                 onSuccess = { outBitmap ->
@@ -767,6 +836,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveWallpaperToGallery(format: ExportFormat, deviceWidth: Int, deviceHeight: Int) {
+        viewModelScope.launch { userPrefsRepository.setLastExportFormat(format) }
         renderAndExport(
             deviceWidth = deviceWidth,
             deviceHeight = deviceHeight,
@@ -816,10 +886,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         cancelActiveUpscale()
         loadJob?.cancel()
         val old = _uiState.value
-        persistCurrentHistory(bitmapSnapshot = old.activeBitmap)
+        persistCurrentHistory(bitmapSnapshot = old.originalBitmap)
+        if (!old.adjustments.isDefault) {
+            viewModelScope.launch { userPrefsRepository.setLastUsedAdjustments(old.adjustments) }
+        }
         clearUndoHistory()
         lastPersistedSnapshot = null
-        lastPersistedHasUpscaled = false
         _uiState.value = freshEditorStateWithPrefs()
     }
 

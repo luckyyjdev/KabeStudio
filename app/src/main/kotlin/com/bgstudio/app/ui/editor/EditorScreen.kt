@@ -91,6 +91,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -111,6 +112,7 @@ import com.bgstudio.app.ui.theme.StudioSurface
 import com.bgstudio.app.ui.theme.StudioSurfaceElevated
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
+import com.bgstudio.app.ui.util.StudioHaptics
 import com.bgstudio.app.ui.util.getRealScreenSizePx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -126,11 +128,14 @@ fun EditorScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val presets by viewModel.presets.collectAsStateWithLifecycle()
+    val preferredExportFormat by viewModel.preferredExportFormat.collectAsStateWithLifecycle()
+    val lastUsedAdjustments by viewModel.lastUsedAdjustments.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val density = LocalDensity.current
+    val view = LocalView.current
     val (deviceWidthPx, deviceHeightPx) = remember(context, config.orientation, config.screenWidthDp, config.screenHeightDp) {
         getRealScreenSizePx(context)
     }
@@ -390,6 +395,7 @@ fun EditorScreen(
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onDoubleTap = {
+                                        StudioHaptics.confirmAction(view)
                                         viewModel.resetCropPosition()
                                     }
                                 )
@@ -441,8 +447,9 @@ fun EditorScreen(
                             key1 = activePreview,
                             key2 = legacyBlurKey
                         ) {
-                            value = if (legacyBlurKey > 0) {
-                                withContext(Dispatchers.Default) {
+                            if (legacyBlurKey > 0) {
+                                kotlinx.coroutines.delay(40)
+                                value = withContext(Dispatchers.Default) {
                                     val maxDim = 600
                                     val scale = min(1f, maxDim.toFloat() / max(activePreview.width, activePreview.height).coerceAtLeast(1))
                                     val sw = (activePreview.width * scale).roundToInt().coerceAtLeast(32)
@@ -453,7 +460,7 @@ fun EditorScreen(
                                     copy.asImageBitmap()
                                 }
                             } else {
-                                null
+                                value = null
                             }
                         }
                         val needLegacyOrigBlur = needLegacyMainBlur && state.showUpscaleCompare && state.hasUpscaled && originalPreview != null
@@ -462,8 +469,9 @@ fun EditorScreen(
                             key1 = originalPreview,
                             key2 = if (needLegacyOrigBlur) legacyBlurKey else 0
                         ) {
-                            value = if (needLegacyOrigBlur && originalPreview != null) {
-                                withContext(Dispatchers.Default) {
+                            if (needLegacyOrigBlur && originalPreview != null) {
+                                kotlinx.coroutines.delay(40)
+                                value = withContext(Dispatchers.Default) {
                                     val maxDim = 600
                                     val scale = min(1f, maxDim.toFloat() / max(originalPreview.width, originalPreview.height).coerceAtLeast(1))
                                     val sw = (originalPreview.width * scale).roundToInt().coerceAtLeast(32)
@@ -474,33 +482,8 @@ fun EditorScreen(
                                     copy.asImageBitmap()
                                 }
                             } else {
-                                null
+                                value = null
                             }
-                        }
-
-                        // Seamless Background Extension Layer (Mirror Blur or Atmosphere Fade)
-                        if (state.crop.fillMode == CanvasFillMode.GRADIENT_COLOR) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color(state.edgeColors.first),
-                                                Color(state.edgeColors.second)
-                                            )
-                                        )
-                                    )
-                            )
-                        } else if (state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND) {
-                            MirrorBlurredBackgroundLayer(
-                                bitmap = if (supportsRenderEffectBlur) activePreview else (legacyBlurredBgBitmap ?: activePreview),
-                                crop = state.crop,
-                                androidColorFilter = androidColorFilter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(if (supportsRenderEffectBlur) Modifier.blur(26.dp) else Modifier)
-                            )
                         }
 
                         val blurMod = if (supportsRenderEffectBlur && !isHoldingOriginal && state.adjustments.blurRadius >= 0.5f) {
@@ -512,53 +495,76 @@ fun EditorScreen(
                             Modifier
                         }
 
-                        // Main Wallpaper Layer drawn via unclipped Canvas (zero black borders on pan!)
-                        val effectiveActiveImage = if (needLegacyMainBlur && legacyBlurredMainImage != null) {
-                            legacyBlurredMainImage!!
-                        } else {
-                            activeImageBitmap
-                        }
-                        val effectiveOrigCompareImage = if (needLegacyOrigBlur && legacyBlurredOrigImage != null) {
-                            legacyBlurredOrigImage!!
-                        } else {
-                            originalImageBitmap
-                        }
-                        if (state.showUpscaleCompare && effectiveOrigCompareImage != null && state.hasUpscaled) {
-                            WallpaperCanvasLayer(
-                                imageBitmap = effectiveActiveImage,
-                                crop = state.crop,
-                                colorFilter = colorFilter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(blurMod)
-                            )
-                            WallpaperCanvasLayer(
-                                imageBitmap = effectiveOrigCompareImage,
-                                crop = state.crop,
-                                colorFilter = colorFilter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(blurMod)
-                                    .drawWithContent {
-                                        clipRect(right = size.width * splitFraction) {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                    }
-                            )
-                        } else {
-                            val displayImg = if (isHoldingOriginal && originalImageBitmap != null) {
-                                originalImageBitmap
-                            } else {
-                                effectiveActiveImage
+                        // Composite background + foreground layer so RenderEffect blur matches export 1:1
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurMod)
+                        ) {
+                            // Seamless Background Extension Layer (Mirror Blur or Atmosphere Fade)
+                            if (state.crop.fillMode == CanvasFillMode.GRADIENT_COLOR) {
+                                AtmosphereGradientBackgroundLayer(
+                                    edgeColors = state.edgeColors,
+                                    imageWidth = activePreview.width,
+                                    imageHeight = activePreview.height,
+                                    crop = state.crop,
+                                    androidColorFilter = androidColorFilter,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else if (state.crop.fillMode == CanvasFillMode.BLUR_BACKGROUND) {
+                                MirrorBlurredBackgroundLayer(
+                                    bitmap = if (supportsRenderEffectBlur) activePreview else (legacyBlurredBgBitmap ?: activePreview),
+                                    crop = state.crop,
+                                    androidColorFilter = androidColorFilter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (supportsRenderEffectBlur) Modifier.blur(26.dp) else Modifier)
+                                )
                             }
-                            WallpaperCanvasLayer(
-                                imageBitmap = displayImg,
-                                crop = state.crop,
-                                colorFilter = colorFilter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(blurMod)
-                            )
+
+                            // Main Wallpaper Layer drawn via unclipped Canvas (zero black borders on pan!)
+                            val effectiveActiveImage = if (needLegacyMainBlur && legacyBlurredMainImage != null) {
+                                legacyBlurredMainImage!!
+                            } else {
+                                activeImageBitmap
+                            }
+                            val effectiveOrigCompareImage = if (needLegacyOrigBlur && legacyBlurredOrigImage != null) {
+                                legacyBlurredOrigImage!!
+                            } else {
+                                originalImageBitmap
+                            }
+                            if (state.showUpscaleCompare && effectiveOrigCompareImage != null && state.hasUpscaled) {
+                                WallpaperCanvasLayer(
+                                    imageBitmap = effectiveActiveImage,
+                                    crop = state.crop,
+                                    colorFilter = colorFilter,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                WallpaperCanvasLayer(
+                                    imageBitmap = effectiveOrigCompareImage,
+                                    crop = state.crop,
+                                    colorFilter = colorFilter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .drawWithContent {
+                                            clipRect(right = size.width * splitFraction) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                        }
+                                )
+                            } else {
+                                val displayImg = if (isHoldingOriginal && originalImageBitmap != null) {
+                                    originalImageBitmap
+                                } else {
+                                    effectiveActiveImage
+                                }
+                                WallpaperCanvasLayer(
+                                    imageBitmap = displayImg,
+                                    crop = state.crop,
+                                    colorFilter = colorFilter,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
 
                         // Dim Overlay + Vignette + Top/Bottom Gradients
@@ -645,8 +651,9 @@ fun EditorScreen(
                                     .fillMaxSize()
                                     .pointerInput(Unit) {
                                         detectHorizontalDragGestures { _, dragAmount ->
-                                            if (canvasWidthPx > 0f) {
-                                                splitFraction = (splitFraction + dragAmount / canvasWidthPx)
+                                            val widthPx = size.width.toFloat()
+                                            if (widthPx > 0f) {
+                                                splitFraction = (splitFraction + dragAmount / widthPx)
                                                     .coerceIn(0.05f, 0.95f)
                                             }
                                         }
@@ -746,6 +753,8 @@ fun EditorScreen(
                     )
                     EditorTab.ADJUST -> AdjustPanel(
                         adjustments = state.adjustments,
+                        canReuseLastAdjustments = lastUsedAdjustments != null && lastUsedAdjustments != state.adjustments,
+                        onReuseLastAdjustments = { viewModel.applyLastUsedAdjustments() },
                         onUpdate = { viewModel.updateAdjustments(it) }
                     )
                     EditorTab.CROP -> CropPanel(
@@ -765,16 +774,14 @@ fun EditorScreen(
                         val rawW = (orig?.width ?: 0) * scaleFactor
                         val rawH = (orig?.height ?: 0) * scaleFactor
                         val rawLongest = max(rawW, rawH)
-                        val (predW, predH, isCapped) = if (orig != null) {
-                            if (maxOut != null && (rawW > maxOut || rawH > maxOut)) {
-                                val f = maxOut.toFloat() / rawLongest
-                                Triple((orig.width * f).toInt() * scaleFactor, (orig.height * f).toInt() * scaleFactor, true)
-                            } else {
-                                Triple(rawW, rawH, false)
-                            }
+                        val upscalePlan = if (orig != null) {
+                            ImageProcessor.computeUpscalePlan(orig.width, orig.height, scaleFactor, maxOut)
                         } else {
-                            Triple(0, 0, false)
+                            ImageProcessor.UpscalePlan(0, 0, 0, 0, false)
                         }
+                        val predW = upscalePlan.outputWidth
+                        val predH = upscalePlan.outputHeight
+                        val isCapped = upscalePlan.isCapped
                         val predictedRes = if (orig != null) "${predW}×${predH}" else "-"
                         val meetsScreenSharpness = orig != null &&
                             min(predW, predH) >= deviceWidthPx && max(predW, predH) >= deviceHeightPx
@@ -861,11 +868,14 @@ fun EditorScreen(
     if (showExportSheet) {
         ExportBottomSheet(
             isExporting = state.isExporting,
+            preferredFormat = preferredExportFormat,
             onDismiss = { showExportSheet = false },
             onOpenSystemWallpaper = {
                 viewModel.prepareSystemWallpaperIntent(deviceWidthPx, deviceHeightPx) { intent ->
                     showExportSheet = false
-                    runCatching { context.startActivity(intent) }
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        viewModel.showSnackbar("无法唤起系统壁纸设置页，请尝试直接设为壁纸")
+                    }
                 }
             },
             onApplyWallpaper = { target ->
@@ -883,6 +893,54 @@ fun EditorScreen(
 }
 
 /**
+ * True-edge atmosphere gradient aligned with the foreground image vertical bounds
+ * and affected by the same ColorFilter as ImageProcessor.renderFinalWallpaper.
+ */
+@Composable
+private fun AtmosphereGradientBackgroundLayer(
+    edgeColors: Pair<Int, Int>,
+    imageWidth: Int,
+    imageHeight: Int,
+    crop: CropParams,
+    androidColorFilter: android.graphics.ColorFilter?,
+    modifier: Modifier = Modifier
+) {
+    val androidPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+
+    Canvas(modifier = modifier) {
+        val cw = size.width
+        val ch = size.height
+        val iw = imageWidth.toFloat()
+        val ih = imageHeight.toFloat()
+        if (cw <= 0f || ch <= 0f || iw <= 0f || ih <= 0f) return@Canvas
+
+        val isRotated90 = crop.rotationDegrees % 180 != 0
+        val orientedW = if (isRotated90) ih else iw
+        val orientedH = if (isRotated90) iw else ih
+        val finalScale = min(cw / orientedW, ch / orientedH) * crop.scale
+        val drawnH = orientedH * finalScale
+        val centerY = ch / 2f + crop.offsetY * ch
+        val rawTop = (centerY - drawnH / 2f).coerceAtLeast(0f)
+        val rawBottom = (centerY + drawnH / 2f).coerceAtMost(ch)
+        val gradTop = if (rawBottom > rawTop + 1f) rawTop else 0f
+        val gradBottom = if (rawBottom > rawTop + 1f) rawBottom else ch
+
+        androidPaint.shader = android.graphics.LinearGradient(
+            0f, gradTop,
+            0f, gradBottom,
+            edgeColors.first,
+            edgeColors.second,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        androidPaint.colorFilter = androidColorFilter
+
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, cw, ch, androidPaint)
+        }
+    }
+}
+
+/**
  * Seamless mirror-reflected background aligned 1:1 with the foreground image rect.
  */
 @Composable
@@ -894,6 +952,13 @@ private fun MirrorBlurredBackgroundLayer(
 ) {
     val androidPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG) }
     val androidMatrix = remember { android.graphics.Matrix() }
+    val shader = remember(bitmap) {
+        android.graphics.BitmapShader(
+            bitmap,
+            android.graphics.Shader.TileMode.MIRROR,
+            android.graphics.Shader.TileMode.MIRROR
+        )
+    }
 
     Canvas(modifier = modifier) {
         val cw = size.width
@@ -914,11 +979,6 @@ private fun MirrorBlurredBackgroundLayer(
         androidMatrix.postScale(finalScale, finalScale)
         androidMatrix.postTranslate(cw / 2f + crop.offsetX * cw, ch / 2f + crop.offsetY * ch)
 
-        val shader = android.graphics.BitmapShader(
-            bitmap,
-            android.graphics.Shader.TileMode.MIRROR,
-            android.graphics.Shader.TileMode.MIRROR
-        )
         shader.setLocalMatrix(androidMatrix)
         androidPaint.shader = shader
         androidPaint.colorFilter = androidColorFilter
