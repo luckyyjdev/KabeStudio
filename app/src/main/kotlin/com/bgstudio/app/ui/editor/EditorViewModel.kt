@@ -27,6 +27,7 @@ import com.bgstudio.app.domain.WallpaperPreset
 import com.bgstudio.app.upscale.AnimeUpscaler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,7 +76,7 @@ data class EditorUiState(
     val selectedUpscaleFamily: UpscaleModelFamily = UpscaleModelFamily.REAL_ESRGAN,
     val selectedUpscaleScale: UpscaleScale = UpscaleScale.X2,
     val useVulkanGpu: Boolean = true,
-    val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.CAP_6K,
+    val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.UNLIMITED,
     val isUpscaling: Boolean = false,
     val upscaleProgress: Float = 0f,
     val upscaleEtaText: String? = null,
@@ -130,6 +131,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var upscaleCancelFlag = AtomicBoolean(false)
     private var upscaleJob: Job? = null
     private var loadJob: Job? = null
+    private var autoSaveJob: Job? = null
 
     private val undoStack = ArrayDeque<EditorSnapshot>()
     private val redoStack = ArrayDeque<EditorSnapshot>()
@@ -140,6 +142,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     companion object {
         private const val MAX_UNDO_STEPS = 40
         private const val CONTINUOUS_COALESCE_MS = 450L
+        private const val AUTO_SAVE_DEBOUNCE_MS = 1000L
     }
 
     init {
@@ -186,14 +189,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun applyDiscreteEdit(transform: (EditorUiState) -> EditorUiState) {
         lastContinuousSource = null
         lastContinuousEditMs = 0L
+        var changed = false
         _uiState.update { state ->
             val before = state.toSnapshot()
             val next = transform(state)
             if (next.toSnapshot() != before) {
                 pushUndoSnapshot(before)
+                changed = true
             }
             next.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
         }
+        if (changed) scheduleAutoSave()
     }
 
     private fun applyContinuousEdit(
@@ -201,6 +207,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         transform: (EditorUiState) -> EditorUiState
     ) {
         val now = System.currentTimeMillis()
+        var changed = false
         _uiState.update { state ->
             val before = state.toSnapshot()
             val next = transform(state)
@@ -212,9 +219,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 lastContinuousSource = source
                 lastContinuousEditMs = now
+                changed = true
             }
             next.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
         }
+        if (changed) scheduleAutoSave()
     }
 
     fun undo() {
@@ -232,6 +241,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 canRedo = redoStack.isNotEmpty()
             )
         }
+        scheduleAutoSave()
     }
 
     fun redo() {
@@ -249,6 +259,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 canRedo = redoStack.isNotEmpty()
             )
         }
+        scheduleAutoSave()
     }
 
     private fun freshEditorStateWithPrefs(
@@ -281,6 +292,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadImage(uri: Uri, initialPreset: WallpaperPreset? = null) {
         cancelActiveUpscale()
+        autoSaveJob?.cancel()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingImage = true, isUpscaling = false, upscaleEtaText = null, snackbarMessage = null) }
@@ -330,6 +342,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadFromHistory(entry: HistoryEntry) {
         cancelActiveUpscale()
+        autoSaveJob?.cancel()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingImage = true, isUpscaling = false, upscaleEtaText = null, snackbarMessage = null) }
@@ -398,6 +411,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             historyRepository.duplicateEntry(entry)
         }
+    }
+
+    private fun scheduleAutoSave() {
+        autoSaveJob?.cancel()
+        autoSaveJob = viewModelScope.launch {
+            delay(AUTO_SAVE_DEBOUNCE_MS)
+            persistCurrentHistory()
+        }
+    }
+
+    fun flushAutoSave() {
+        autoSaveJob?.cancel()
+        autoSaveJob = null
+        persistCurrentHistory()
     }
 
     private fun persistCurrentHistory(bitmapSnapshot: Bitmap? = _uiState.value.originalBitmap) {
@@ -609,7 +636,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun runUpscale() {
+    fun runUpscale(maxOutputSideOverride: Int? = null) {
         val state = _uiState.value
         val source = state.originalBitmap ?: return
         if (state.isUpscaling) return
@@ -618,7 +645,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val family = state.selectedUpscaleFamily
         val scale = state.selectedUpscaleScale
         val preferVulkan = state.useVulkanGpu
-        val maxOutputSide = state.maxOutputCap.maxSide
+        val maxOutputSide = maxOutputSideOverride
         val currentFlag = AtomicBoolean(false)
         upscaleCancelFlag = currentFlag
 
@@ -884,6 +911,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeEditor() {
         cancelActiveUpscale()
+        autoSaveJob?.cancel()
+        autoSaveJob = null
         loadJob?.cancel()
         val old = _uiState.value
         persistCurrentHistory(bitmapSnapshot = old.originalBitmap)
@@ -898,6 +927,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         cancelActiveUpscale()
+        autoSaveJob?.cancel()
         loadJob?.cancel()
     }
 }

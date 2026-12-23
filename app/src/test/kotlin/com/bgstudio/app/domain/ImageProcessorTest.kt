@@ -31,6 +31,26 @@ class ImageProcessorTest {
             1e-4f
         )
         assertEquals(
+            3f / 4f,
+            ImageProcessor.targetAspectRatio(CropAspectMode.RATIO_3_4, 1080, 2400, 1920, 1080),
+            1e-4f
+        )
+        assertEquals(
+            4f / 3f,
+            ImageProcessor.targetAspectRatio(CropAspectMode.RATIO_4_3, 1080, 2400, 1920, 1080),
+            1e-4f
+        )
+        assertEquals(
+            16f / 9f,
+            ImageProcessor.targetAspectRatio(CropAspectMode.RATIO_16_9, 1080, 2400, 1920, 1080),
+            1e-4f
+        )
+        assertEquals(
+            1f,
+            ImageProcessor.targetAspectRatio(CropAspectMode.RATIO_1_1, 1080, 2400, 1920, 1080),
+            1e-4f
+        )
+        assertEquals(
             16f / 9f,
             ImageProcessor.targetAspectRatio(CropAspectMode.FREE, 1080, 2400, 1920, 1080),
             1e-4f

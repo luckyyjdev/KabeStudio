@@ -3,12 +3,14 @@ package com.bgstudio.app.ui.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -57,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -85,14 +88,16 @@ fun PresetsPanel(
     activePresetId: String?,
     onApplyPreset: (WallpaperPreset) -> Unit,
     onSavePreset: (String) -> Unit,
-    onDeletePreset: (WallpaperPreset) -> Unit
+    onDeletePreset: (WallpaperPreset) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -105,79 +110,108 @@ fun PresetsPanel(
                 fontWeight = FontWeight.SemiBold,
                 color = StudioTextPrimary
             )
-            TextButton(
-                onClick = { showSaveDialog = true },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(StudioPrimary.copy(alpha = 0.14f))
+                    .clickable { showSaveDialog = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(14.dp),
                     tint = StudioPrimary
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("存为预设", color = StudioPrimary, fontSize = 12.sp)
+                Text(
+                    text = "存为预设",
+                    color = StudioPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 6.dp)
+        // Uniform 2-column vertical grid so all cards share identical dimensions and scroll vertically
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(presets, key = { it.id }) { preset ->
-                val selected = preset.id == activePresetId
-                Box(
-                    modifier = Modifier
-                        .width(116.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) StudioPrimaryContainer else StudioSurfaceElevated)
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .clickable { onApplyPreset(preset) }
-                        .padding(10.dp)
+            presets.chunked(2).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = preset.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StudioTextPrimary,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (!preset.isBuiltIn) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "删除预设",
-                                    tint = StudioTextSecondary,
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .clickable { onDeletePreset(preset) }
+                    rowPresets.forEach { preset ->
+                        val selected = preset.id == activePresetId
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(68.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) StudioPrimaryContainer else StudioSurfaceElevated)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(14.dp)
                                 )
+                                .clickable { onApplyPreset(preset) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = preset.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) StudioTextPrimary else StudioTextPrimary.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!preset.isBuiltIn) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "删除预设",
+                                        tint = StudioTextSecondary,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable { onDeletePreset(preset) }
+                                    )
+                                } else if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(StudioPrimary)
+                                    )
+                                }
                             }
+                            Text(
+                                text = preset.description,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioTextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 13.sp
+                            )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = preset.description,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioTextSecondary,
-                            maxLines = 2,
-                            lineHeight = 13.sp
-                        )
+                    }
+                    if (rowPresets.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
+        Spacer(modifier = Modifier.height(10.dp))
     }
 
     if (showSaveDialog) {
@@ -216,54 +250,16 @@ fun PresetsPanel(
 @Composable
 fun AdjustPanel(
     adjustments: AdjustmentParams,
-    canReuseLastAdjustments: Boolean = false,
-    onReuseLastAdjustments: () -> Unit = {},
-    onUpdate: ((AdjustmentParams) -> AdjustmentParams) -> Unit
+    onUpdate: ((AdjustmentParams) -> AdjustmentParams) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val view = LocalView.current
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp)
+        modifier = modifier
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (canReuseLastAdjustments) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(StudioPrimary.copy(alpha = 0.16f))
-                        .border(1.dp, StudioPrimary.copy(alpha = 0.55f), CircleShape)
-                        .clickable {
-                            StudioHaptics.confirmAction(view)
-                            onReuseLastAdjustments()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Restore,
-                        contentDescription = null,
-                        tint = StudioPrimary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "复用上次调色",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
         StudioSliderRow(
             label = "暗色遮罩 (最稳压暗)",
             value = adjustments.dimAlpha,
@@ -371,6 +367,7 @@ fun AdjustPanel(
             onValueChange = { v -> onUpdate { it.copy(blurRadius = v) } },
             onReset = { onUpdate { it.copy(blurRadius = 0f) } }
         )
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
@@ -476,139 +473,247 @@ fun CropPanel(
     onFillModeChange: (CanvasFillMode) -> Unit,
     onRotate90: () -> Unit,
     onFlipHorizontal: () -> Unit,
-    onResetCrop: () -> Unit
+    onResetCrop: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Aspect Ratio Chips
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "屏幕比例 ($deviceRatioText)",
-                style = MaterialTheme.typography.labelMedium,
-                color = StudioTextSecondary
-            )
-            Text(
-                text = "可在画布双指缩放与拖动",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioSecondary
-            )
-        }
+    val fillModeHint = when (crop.fillMode) {
+        CanvasFillMode.CROP_FILL -> "铺满屏幕，裁去多余边缘"
+        CanvasFillMode.BLUR_BACKGROUND -> "镜像虚化铺底，保留完整画面"
+        CanvasFillMode.GRADIENT_COLOR -> "提取边缘色彩，平滑渐变过渡"
+    }
+    val transformHint = buildList {
+        if (crop.rotationDegrees % 360 != 0) add("${crop.rotationDegrees}°")
+        if (crop.flipHorizontal) add("已镜像")
+        if (abs(crop.scale - 1f) > 0.02f) add("${(crop.scale * 100).roundToInt()}%")
+    }.joinToString(" · ").ifEmpty { "双击画布快速复位" }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(CropAspectMode.entries) { mode ->
-                val selected = crop.aspectMode == mode
-                FilterChip(
-                    selected = selected,
-                    onClick = { onAspectModeChange(mode) },
-                    label = { Text(mode.label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = StudioPrimaryContainer,
-                        selectedLabelColor = StudioTextPrimary,
-                        containerColor = StudioSurfaceElevated,
-                        labelColor = StudioTextSecondary
-                    )
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Section 1: Aspect Ratio (Horizontally Scrollable Segmented Control)
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (crop.aspectMode == CropAspectMode.DEVICE_SCREEN) {
+                        "画面比例 ($deviceRatioText)"
+                    } else {
+                        "画面比例 · ${crop.aspectMode.label}"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = StudioTextPrimary
+                )
+                Text(
+                    text = "左右滑动切换 · 双指缩放",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioTextSecondary
                 )
             }
-        }
 
-        // Row 2: Canvas Extension Mode (clean dedicated row, zero overlap)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "延展模式",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondary
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CanvasFillMode.entries.forEach { fill ->
-                    val selected = crop.fillMode == fill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioSurfaceElevated)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CropAspectMode.entries.forEach { mode ->
+                    val selected = crop.aspectMode == mode
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) StudioPrimaryContainer else StudioSurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (selected) StudioPrimary else StudioOutline.copy(alpha = 0.45f),
-                                RoundedCornerShape(10.dp)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) StudioPrimaryContainer else Color.Transparent)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(1.dp, StudioPrimary.copy(alpha = 0.85f), RoundedCornerShape(9.dp))
+                                } else {
+                                    Modifier
+                                }
                             )
-                            .clickable { onFillModeChange(fill) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .clickable { onAspectModeChange(mode) }
+                            .padding(horizontal = 13.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = fill.label,
+                            text = mode.label,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) StudioTextPrimary else StudioTextSecondary
+                            color = if (selected) StudioTextPrimary else StudioTextSecondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
         }
 
-        // Row 3: Transform Controls (evenly spaced, crisp icon + label pills)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        // Section 2: Canvas Extension Mode (Aligned full-width Segmented Control)
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(StudioSurfaceElevated)
-                    .border(1.dp, StudioOutline.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onRotate90)
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Rounded.RotateRight, null, tint = StudioTextPrimary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("旋转 90°", fontSize = 12.sp, color = StudioTextPrimary)
+                Text(
+                    text = "延展模式",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = StudioTextPrimary
+                )
+                Text(
+                    text = fillModeHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
+                    .height(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (crop.flipHorizontal) StudioPrimaryContainer else StudioSurfaceElevated)
-                    .border(
-                        1.dp,
-                        if (crop.flipHorizontal) StudioPrimary else StudioOutline.copy(alpha = 0.4f),
-                        RoundedCornerShape(12.dp)
+                    .background(StudioSurfaceElevated)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                CanvasFillMode.entries.forEach { fill ->
+                    val selected = crop.fillMode == fill
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) StudioPrimaryContainer else Color.Transparent)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(1.dp, StudioPrimary.copy(alpha = 0.85f), RoundedCornerShape(9.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { onFillModeChange(fill) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = fill.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) StudioTextPrimary else StudioTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section 3: Geometry Transform Controls (Aligned full-width 3-column action bar)
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "构图变换",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = StudioTextPrimary
+                )
+                Text(
+                    text = transformHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (crop.rotationDegrees % 360 != 0 || crop.flipHorizontal || abs(crop.scale - 1f) > 0.02f) {
+                        StudioSecondary
+                    } else {
+                        StudioTextSecondary
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(StudioSurfaceElevated)
+                        .clickable(onClick = onRotate90),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.RotateRight, null, tint = StudioTextPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("旋转 90°", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = StudioTextPrimary)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (crop.flipHorizontal) StudioPrimaryContainer else StudioSurfaceElevated)
+                        .then(
+                            if (crop.flipHorizontal) {
+                                Modifier.border(1.dp, StudioPrimary.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable(onClick = onFlipHorizontal),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Flip,
+                        null,
+                        tint = if (crop.flipHorizontal) StudioPrimary else StudioTextPrimary,
+                        modifier = Modifier.size(16.dp)
                     )
-                    .clickable(onClick = onFlipHorizontal)
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Flip, null, tint = StudioTextPrimary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("水平镜像", fontSize = 12.sp, color = StudioTextPrimary)
-            }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(StudioSurfaceElevated)
-                    .border(1.dp, StudioOutline.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onResetCrop)
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Refresh, null, tint = StudioTextSecondary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("重置构图", fontSize = 12.sp, color = StudioTextSecondary)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("水平镜像", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = StudioTextPrimary)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(StudioSurfaceElevated)
+                        .clickable(enabled = !crop.isDefault, onClick = onResetCrop),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        null,
+                        tint = if (!crop.isDefault) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.4f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "重置构图",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (!crop.isDefault) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.45f)
+                    )
+                }
             }
         }
     }
@@ -623,13 +728,10 @@ fun UpscalePanel(
     predictedResolution: String,
     meetsScreenSharpness: Boolean,
     suggest4x: Boolean,
-    showContextualCapStrip: Boolean,
-    isCappedByLimit: Boolean,
-    showMemoryRiskHint: Boolean,
+    exceeds8K: Boolean,
     upscaledResolution: String?,
     telemetry: String?,
     useVulkanGpu: Boolean,
-    maxOutputCap: UpscaleMaxCap,
     isUpscaling: Boolean,
     progress: Float,
     etaText: String?,
@@ -637,30 +739,33 @@ fun UpscalePanel(
     onSelectFamily: (UpscaleModelFamily) -> Unit,
     onSelectScale: (UpscaleScale) -> Unit,
     onSetUseVulkan: (Boolean) -> Unit,
-    onSetMaxOutputCap: (UpscaleMaxCap) -> Unit,
     onRunUpscale: () -> Unit,
     onCancelUpscale: () -> Unit,
     onToggleCompare: () -> Unit,
     onSaveUpscaledRaw: () -> Unit,
-    onClearUpscaled: () -> Unit
+    onClearUpscaled: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    var showHighResConfirmDialog by remember { mutableStateOf(false) }
+
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 1. Prominent Resolution & Screen-Sharpness Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(13.dp))
                 .background(StudioSurfaceElevated)
                 .border(
                     width = 1.dp,
                     color = if (upscaledResolution != null) Color(0xFF34D399).copy(alpha = 0.5f)
                     else StudioOutline.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(13.dp)
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -670,12 +775,11 @@ fun UpscalePanel(
                 Text(
                     text = when {
                         upscaledResolution != null -> "超分后实际分辨率 (${activeLabel ?: selectedScale.label})"
-                        isCappedByLimit -> "预计输出 (已按 ${maxOutputCap.label} 上限控图)"
-                        showMemoryRiskHint -> "预计输出 (不限上限 · 内存占用较高)"
+                        exceeds8K -> "预计输出分辨率 (超 8K · 耗时较高)"
                         else -> "预计输出分辨率 (完整 ${selectedScale.label})"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if ((isCappedByLimit || showMemoryRiskHint) && upscaledResolution == null) Color(0xFFFBBF24) else StudioTextSecondary
+                    color = if (exceeds8K && upscaledResolution == null) Color(0xFFFBBF24) else StudioTextSecondary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -741,42 +845,6 @@ fun UpscalePanel(
             }
         }
 
-        // 1b. Contextual Output Cap Strip (ONLY shown when raw output exceeds 6K or 4K cap is active)
-        if (showContextualCapStrip) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFFBBF24).copy(alpha = 0.10f))
-                    .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.30f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (maxOutputCap) {
-                        UpscaleMaxCap.CAP_4K -> "大图保护：长边 ≤ 4096"
-                        UpscaleMaxCap.CAP_6K -> "大图保护：长边 ≤ 6144"
-                        UpscaleMaxCap.UNLIMITED -> "已关闭大图保护（耗时更高）"
-                    },
-                    fontSize = 11.sp,
-                    color = Color(0xFFFDE68A),
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    UpscaleMaxCap.entries.forEach { cap ->
-                        MiniOptionChip(
-                            label = if (cap == UpscaleMaxCap.UNLIMITED) "不限" else cap.label,
-                            selected = maxOutputCap == cap,
-                            enabled = !isUpscaling,
-                            onClick = { onSetMaxOutputCap(cap) }
-                        )
-                    }
-                }
-            }
-        }
-
         // 2. Non-scrolling 3-column Model Family Selector (all visible at once!)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -795,7 +863,7 @@ fun UpscalePanel(
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clickable(enabled = !isUpscaling) { onSelectFamily(family) }
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -856,7 +924,7 @@ fun UpscalePanel(
             }
         }
 
-        // 5. Action Buttons / Progress Bar
+        // 4. Action Buttons / Progress Bar
         if (isUpscaling) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -907,10 +975,16 @@ fun UpscalePanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onRunUpscale,
+                    onClick = {
+                        if (exceeds8K) {
+                            showHighResConfirmDialog = true
+                        } else {
+                            onRunUpscale()
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(42.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = StudioPrimary)
                 ) {
@@ -925,7 +999,7 @@ fun UpscalePanel(
                 if (upscaledResolution != null) {
                     OutlinedButton(
                         onClick = onToggleCompare,
-                        modifier = Modifier.height(44.dp),
+                        modifier = Modifier.height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp)
                     ) {
@@ -945,7 +1019,7 @@ fun UpscalePanel(
                     IconButton(
                         onClick = onSaveUpscaledRaw,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(StudioSurfaceElevated)
                     ) {
@@ -954,7 +1028,7 @@ fun UpscalePanel(
                     IconButton(
                         onClick = onClearUpscaled,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(StudioSurfaceElevated)
                     ) {
@@ -963,6 +1037,39 @@ fun UpscalePanel(
                 }
             }
         }
+    }
+
+    if (showHighResConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showHighResConfirmDialog = false },
+            title = {
+                Text(
+                    text = "输出分辨率超过 8K",
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = "本次完整 ${selectedScale.label} 超分将输出 $predictedResolution（长边已超过 8192px），推理耗时与内存占用较高。\n\n确定要按此分辨率继续运行吗？"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showHighResConfirmDialog = false
+                        onRunUpscale()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioPrimary)
+                ) {
+                    Text("确定运行")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHighResConfirmDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 

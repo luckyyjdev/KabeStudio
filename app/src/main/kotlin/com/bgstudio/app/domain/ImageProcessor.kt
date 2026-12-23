@@ -163,6 +163,10 @@ object ImageProcessor {
             CropAspectMode.DEVICE_SCREEN -> deviceRatio
             CropAspectMode.SCROLLABLE_WIDE -> (deviceRatio * 2f).coerceAtMost(1.8f)
             CropAspectMode.RATIO_9_16 -> 9f / 16f
+            CropAspectMode.RATIO_3_4 -> 3f / 4f
+            CropAspectMode.RATIO_4_3 -> 4f / 3f
+            CropAspectMode.RATIO_16_9 -> 16f / 9f
+            CropAspectMode.RATIO_1_1 -> 1f
             CropAspectMode.FREE -> {
                 if (sourceHeight > 0) sourceWidth.toFloat() / sourceHeight.toFloat() else deviceRatio
             }

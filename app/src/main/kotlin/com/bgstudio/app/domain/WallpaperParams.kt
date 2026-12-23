@@ -31,9 +31,13 @@ data class AdjustmentParams(
 @Serializable
 enum class CropAspectMode(val label: String) {
     DEVICE_SCREEN("本机屏幕"),
-    SCROLLABLE_WIDE("宽屏滚动"),
+    FREE("原图"),
     RATIO_9_16("9:16"),
-    FREE("自由比例")
+    RATIO_3_4("3:4"),
+    RATIO_4_3("4:3"),
+    RATIO_16_9("16:9"),
+    RATIO_1_1("1:1"),
+    SCROLLABLE_WIDE("宽屏滚动")
 }
 
 @Serializable
@@ -65,7 +69,8 @@ data class CropParams(
 
 enum class PreviewOverlayMode(val label: String) {
     NONE("纯净预览"),
-    HOME_LIGHT_TEXT("桌面·白字"),
+    HOME_LIGHT_TEXT("桌面·简约"),
+    HOME_DENSE_GRID("桌面·满屏"),
     HOME_DARK_TEXT("桌面·黑字"),
     LOCK_SCREEN("锁屏预览")
 }

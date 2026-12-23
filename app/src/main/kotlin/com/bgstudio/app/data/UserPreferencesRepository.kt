@@ -20,7 +20,7 @@ data class UpscalePreferences(
     val family: UpscaleModelFamily = UpscaleModelFamily.REAL_ESRGAN,
     val scale: UpscaleScale = UpscaleScale.X2,
     val useVulkanGpu: Boolean = true,
-    val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.CAP_6K
+    val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.UNLIMITED
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -44,7 +44,7 @@ class UserPreferencesRepository(private val context: Context) {
             useVulkanGpu = prefs[keyVulkan] ?: true,
             maxOutputCap = prefs[keyMaxCap]?.let { name ->
                 UpscaleMaxCap.entries.firstOrNull { it.name == name }
-            } ?: UpscaleMaxCap.CAP_6K
+            } ?: UpscaleMaxCap.UNLIMITED
         )
     }
 

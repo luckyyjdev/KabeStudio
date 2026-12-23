@@ -4,13 +4,18 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -55,6 +61,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -62,6 +69,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +95,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -98,6 +109,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bgstudio.app.data.ImageIO
 import com.bgstudio.app.domain.CanvasFillMode
@@ -110,12 +124,15 @@ import com.bgstudio.app.ui.theme.StudioPrimary
 import com.bgstudio.app.ui.theme.StudioSecondary
 import com.bgstudio.app.ui.theme.StudioSurface
 import com.bgstudio.app.ui.theme.StudioSurfaceElevated
+import com.bgstudio.app.ui.theme.StudioSurfaceHigh
 import com.bgstudio.app.ui.theme.StudioTextPrimary
 import com.bgstudio.app.ui.theme.StudioTextSecondary
 import com.bgstudio.app.ui.util.StudioHaptics
 import com.bgstudio.app.ui.util.getRealScreenSizePx
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
@@ -136,8 +153,21 @@ fun EditorScreen(
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
     val (deviceWidthPx, deviceHeightPx) = remember(context, config.orientation, config.screenWidthDp, config.screenHeightDp) {
         getRealScreenSizePx(context)
+    }
+
+    // Flush silent auto-save when app moves to background
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.flushAutoSave()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var pendingStorageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -253,38 +283,21 @@ fun EditorScreen(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Undo / Redo buttons
-                    IconButton(
-                        onClick = { viewModel.undo() },
-                        enabled = state.canUndo,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = "撤销",
-                            tint = if (state.canUndo) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.redo() },
-                        enabled = state.canRedo,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Redo,
-                            contentDescription = "重做",
-                            tint = if (state.canRedo) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     // Dedicated Hold-to-Compare Original button
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(if (isHoldingOriginal) StudioPrimary.copy(alpha = 0.25f) else Color.Transparent)
+                            .background(if (isHoldingOriginal) StudioPrimary.copy(alpha = 0.25f) else StudioSurfaceElevated.copy(alpha = 0.7f))
+                            .border(
+                                1.dp,
+                                if (isHoldingOriginal) StudioPrimary.copy(alpha = 0.65f) else StudioOutline.copy(alpha = 0.45f),
+                                CircleShape
+                            )
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onPress = {
@@ -303,18 +316,6 @@ fun EditorScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(
-                        onClick = { viewModel.resetAll() },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RestartAlt,
-                            contentDescription = "重置",
-                            tint = StudioTextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -322,7 +323,7 @@ fun EditorScreen(
                             .clickable(enabled = state.activeBitmap != null && !state.isUpscaling) {
                                 showExportSheet = true
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -344,39 +345,206 @@ fun EditorScreen(
                 }
             }
 
-            // Center Interactive Wallpaper Preview Canvas
-            Box(
+            // Dynamic Workspace Stage: Preview Canvas scales smoothly as the bottom drawer is dragged
+            val handleBarHeightDp = 26.dp
+            val defaultHalfHeightDp = 248.dp
+            val minPreviewHeightDp = 220.dp
+            val maxOverdragPx = with(density) { 18.dp.toPx() }
+            var drawerPx by remember { mutableFloatStateOf(-1f) }
+            var drawerSnapJob by remember { mutableStateOf<Job?>(null) }
+            var resolvedHalfDrawerPx by remember { mutableFloatStateOf(with(density) { defaultHalfHeightDp.toPx() }) }
+            var resolvedExpandedDrawerPx by remember { mutableFloatStateOf(with(density) { 380.dp.toPx() }) }
+
+            // Only scrollable list/grid tabs (Presets & Adjust) expand taller than standard height;
+            // fixed-control tabs (Crop & Upscale) fit 100% at standard height with zero empty void below.
+            val canExpandBeyondHalf = state.selectedTab == EditorTab.PRESETS || state.selectedTab == EditorTab.ADJUST
+
+            fun animateDrawerTo(target: Float, initialVelocityPxPerSec: Float = 0f, haptic: Boolean = false) {
+                drawerSnapJob?.cancel()
+                val startVal = if (drawerPx < 0f) resolvedHalfDrawerPx else drawerPx
+                val clampedTarget = target.coerceIn(0f, resolvedExpandedDrawerPx)
+                val delta = clampedTarget - startVal
+                // Only preserve velocity if it points toward target (prevents any backward flash/overshoot)
+                val safeVelocity = if (delta * initialVelocityPxPerSec > 0f) {
+                    initialVelocityPxPerSec.coerceIn(-2400f, 2400f)
+                } else {
+                    0f
+                }
+                if (haptic) StudioHaptics.sliderDefaultDetent(view)
+                drawerSnapJob = coroutineScope.launch {
+                    animate(
+                        initialValue = startVal,
+                        targetValue = clampedTarget,
+                        initialVelocity = safeVelocity,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ) { value, _ ->
+                        drawerPx = value
+                    }
+                }
+            }
+
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
             ) {
-                val activePreview = state.activePreviewBitmap
-                val originalPreview = state.originalPreviewBitmap
-                val originalBitmap = state.originalBitmap
+                val stageHeightPx = constraints.maxHeight.toFloat()
+                val handleBarPx = with(density) { handleBarHeightDp.toPx() }
+                val maxDrawerContentPx = (stageHeightPx - handleBarPx - with(density) { minPreviewHeightDp.toPx() })
+                    .coerceAtLeast(with(density) { 180.dp.toPx() })
+                val halfDrawerContentPx = min(
+                    with(density) { defaultHalfHeightDp.toPx() },
+                    maxDrawerContentPx * 0.72f
+                ).coerceAtLeast(0f)
+                val expandedDrawerContentPx = maxDrawerContentPx.coerceAtLeast(halfDrawerContentPx)
+                val tabMaxDrawerContentPx = if (canExpandBeyondHalf) expandedDrawerContentPx else halfDrawerContentPx
 
-                if (state.isLoadingImage || activePreview == null) {
-                    CircularProgressIndicator(color = StudioPrimary)
-                } else {
-                    val targetRatio = ImageProcessor.targetAspectRatio(
-                        mode = state.crop.aspectMode,
-                        deviceWidth = deviceWidthPx,
-                        deviceHeight = deviceHeightPx,
-                        sourceWidth = if (state.crop.rotationDegrees % 180 == 0) activePreview.width else activePreview.height,
-                        sourceHeight = if (state.crop.rotationDegrees % 180 == 0) activePreview.height else activePreview.width
-                    )
+                LaunchedEffect(halfDrawerContentPx, expandedDrawerContentPx) {
+                    resolvedHalfDrawerPx = halfDrawerContentPx
+                    resolvedExpandedDrawerPx = expandedDrawerContentPx
+                    if (drawerPx < 0f && halfDrawerContentPx > 0f) {
+                        drawerPx = halfDrawerContentPx
+                    } else if (drawerPx > tabMaxDrawerContentPx) {
+                        drawerPx = tabMaxDrawerContentPx
+                    }
+                }
 
+                // If user switches from an expanded tall tab to a fixed-content tab (Crop/Upscale),
+                // smoothly settle back to standard height so there is never empty space below.
+                LaunchedEffect(canExpandBeyondHalf) {
+                    if (!canExpandBeyondHalf && drawerPx > halfDrawerContentPx + 1f) {
+                        animateDrawerTo(target = halfDrawerContentPx, haptic = false)
+                    }
+                }
+
+                val currentDrawerContentPx = (
+                    if (drawerPx < 0f) halfDrawerContentPx else drawerPx
+                ).coerceIn(0f, tabMaxDrawerContentPx + maxOverdragPx)
+
+                val handleTopPx = stageHeightPx - handleBarPx - currentDrawerContentPx
+                val handleBottomPx = stageHeightPx - currentDrawerContentPx
+                val handleSlopPadPx = with(density) { 8.dp.toPx() }
+
+                val liveHandleTopPx by rememberUpdatedState(handleTopPx)
+                val liveHandleBottomPx by rememberUpdatedState(handleBottomPx)
+                val liveDrawerPx by rememberUpdatedState(currentDrawerContentPx)
+                val liveHalfPx by rememberUpdatedState(halfDrawerContentPx)
+                val liveTabMaxPx by rememberUpdatedState(tabMaxDrawerContentPx)
+                val liveCanExpand by rememberUpdatedState(canExpandBeyondHalf)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                val inHandleBand = down.position.y in
+                                    (liveHandleTopPx - handleSlopPadPx)..(liveHandleBottomPx + handleSlopPadPx)
+                                if (!inHandleBand) return@awaitEachGesture
+
+                                down.consume()
+                                drawerSnapJob?.cancel()
+                                val startY = down.position.y
+                                val startDrawer = liveDrawerPx
+                                var isDragging = false
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                                while (true) {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val dy = change.position.y - startY
+                                    if (!isDragging && kotlin.math.abs(dy) > viewConfiguration.touchSlop) {
+                                        isDragging = true
+                                    }
+                                    if (isDragging) {
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val rawTarget = startDrawer - dy
+                                        val maxAllowed = liveTabMaxPx
+                                        drawerPx = when {
+                                            rawTarget < 0f -> 0f
+                                            rawTarget <= maxAllowed -> rawTarget
+                                            else -> maxAllowed + ((rawTarget - maxAllowed) * 0.16f).coerceAtMost(maxOverdragPx)
+                                        }
+                                    }
+                                }
+
+                                if (!isDragging) {
+                                    val nowPx = if (drawerPx < 0f) liveHalfPx else drawerPx
+                                    val target = if (nowPx < liveHalfPx * 0.45f) liveHalfPx else 0f
+                                    animateDrawerTo(target = target, haptic = true)
+                                } else {
+                                    val vy = velocityTracker.calculateVelocity().y
+                                    val nowPx = if (drawerPx < 0f) liveHalfPx else drawerPx
+                                    val current = nowPx.coerceIn(0f, liveTabMaxPx)
+                                    val detents = if (liveCanExpand) {
+                                        listOf(0f, liveHalfPx, liveTabMaxPx)
+                                    } else {
+                                        listOf(0f, liveHalfPx)
+                                    }
+                                    val target = when {
+                                        vy < -480f -> detents.firstOrNull { it > current + 16f } ?: detents.last()
+                                        vy > 480f -> detents.lastOrNull { it < current - 16f } ?: detents.first()
+                                        else -> detents.minByOrNull { kotlin.math.abs(it - current) } ?: liveHalfPx
+                                    }
+                                    animateDrawerTo(target = target, initialVelocityPxPerSec = -vy, haptic = true)
+                                }
+                            }
+                        }
+                ) {
+                    // Center Interactive Wallpaper Preview Canvas (scales smoothly with drawer height, invariant across tabs)
                     BoxWithConstraints(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(targetRatio, matchHeightConstraintsFirst = true)
-                            .clip(RoundedCornerShape(24.dp))
-                            .border(
-                                width = 1.5.dp,
-                                color = StudioOutline.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(24.dp)
-                            )
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val activePreview = state.activePreviewBitmap
+                        val originalPreview = state.originalPreviewBitmap
+                        val originalBitmap = state.originalBitmap
+
+                        if (state.isLoadingImage || activePreview == null) {
+                            CircularProgressIndicator(color = StudioPrimary)
+                        } else {
+                            val targetRatio = ImageProcessor.targetAspectRatio(
+                                mode = state.crop.aspectMode,
+                                deviceWidth = deviceWidthPx,
+                                deviceHeight = deviceHeightPx,
+                                sourceWidth = if (state.crop.rotationDegrees % 180 == 0) activePreview.width else activePreview.height,
+                                sourceHeight = if (state.crop.rotationDegrees % 180 == 0) activePreview.height else activePreview.width
+                            ).coerceIn(0.2f, 5f)
+
+                            val stageW = maxWidth
+                            val stageH = maxHeight
+                            val stageRatio = if (stageH.value > 0f) stageW.value / stageH.value else 0.5f
+                            val (canvasW, canvasH) = if (targetRatio >= stageRatio) {
+                                stageW to (stageW / targetRatio)
+                            } else {
+                                (stageH * targetRatio) to stageH
+                            }
+                            val previewCorner = if (targetRatio > 0.85f) 14.dp else 24.dp
+
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .size(width = canvasW, height = canvasH)
+                                    .clip(RoundedCornerShape(previewCorner))
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = StudioOutline.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(previewCorner)
+                                    )
                             .background(Color.Black)
                             .clipToBounds()
                             .pointerInput(targetRatio) {
@@ -731,134 +899,283 @@ fun EditorScreen(
                 }
             }
 
-            // Bottom Studio Panel Container
+            // Draggable Floating Panel Container (unified height across all 4 tabs, cohesive surface)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                            .background(StudioSurface)
+                            .border(
+                                width = 0.5.dp,
+                                color = Color.White.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                            )
+                    ) {
+                        // Drag Handle Strip (gesture handled in stationary parent stage coordinates above)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(handleBarHeightDp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(40.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                            )
+                        }
+
+                        if (currentDrawerContentPx > 1f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(with(density) { currentDrawerContentPx.toDp() })
+                                    .clipToBounds()
+                            ) {
+                                when (state.selectedTab) {
+                                    EditorTab.PRESETS -> PresetsPanel(
+                                        presets = presets,
+                                        activePresetId = state.activePresetId,
+                                        onApplyPreset = { viewModel.applyPreset(it) },
+                                        onSavePreset = { viewModel.saveCustomPreset(it) },
+                                        onDeletePreset = { viewModel.deleteCustomPreset(it) }
+                                    )
+                                    EditorTab.ADJUST -> AdjustPanel(
+                                        adjustments = state.adjustments,
+                                        onUpdate = { viewModel.updateAdjustments(it) }
+                                    )
+                                    EditorTab.CROP -> CropPanel(
+                                        crop = state.crop,
+                                        deviceRatioText = "${deviceWidthPx}×${deviceHeightPx}",
+                                        onAspectModeChange = { viewModel.setAspectMode(it) },
+                                        onFillModeChange = { viewModel.setCanvasFillMode(it) },
+                                        onRotate90 = { viewModel.rotate90() },
+                                        onFlipHorizontal = { viewModel.toggleFlipHorizontal() },
+                                        onResetCrop = { viewModel.resetCrop() }
+                                    )
+                                    EditorTab.UPSCALE -> {
+                                        val orig = state.originalBitmap
+                                        val up = state.upscaledBitmap
+                                        val scaleFactor = state.selectedUpscaleScale.factor
+                                        val rawW = (orig?.width ?: 0) * scaleFactor
+                                        val rawH = (orig?.height ?: 0) * scaleFactor
+                                        val rawLongest = max(rawW, rawH)
+                                        val predictedRes = if (orig != null) "${rawW}×${rawH}" else "-"
+                                        val meetsScreenSharpness = orig != null &&
+                                            min(rawW, rawH) >= deviceWidthPx && max(rawW, rawH) >= deviceHeightPx
+                                        val suggest4x = orig != null &&
+                                            !meetsScreenSharpness &&
+                                            state.selectedUpscaleScale == com.bgstudio.app.domain.UpscaleScale.X2
+                                        val exceeds8K = orig != null &&
+                                            rawLongest > 8192
+                                        UpscalePanel(
+                                            selectedFamily = state.selectedUpscaleFamily,
+                                            selectedScale = state.selectedUpscaleScale,
+                                            activeLabel = state.activeUpscaleLabel,
+                                            sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
+                                            predictedResolution = predictedRes,
+                                            meetsScreenSharpness = meetsScreenSharpness,
+                                            suggest4x = suggest4x,
+                                            exceeds8K = exceeds8K,
+                                            upscaledResolution = up?.let { "${it.width}×${it.height}" },
+                                            telemetry = state.upscaleTelemetry,
+                                            useVulkanGpu = state.useVulkanGpu,
+                                            isUpscaling = state.isUpscaling,
+                                            progress = state.upscaleProgress,
+                                            etaText = state.upscaleEtaText,
+                                            showCompare = state.showUpscaleCompare,
+                                            onSelectFamily = { viewModel.selectUpscaleFamily(it) },
+                                            onSelectScale = { viewModel.selectUpscaleScale(it) },
+                                            onSetUseVulkan = { viewModel.setUseVulkanGpu(it) },
+                                            onRunUpscale = { viewModel.runUpscale() },
+                                            onCancelUpscale = { viewModel.cancelUpscale() },
+                                            onToggleCompare = { viewModel.toggleUpscaleCompare() },
+                                            onSaveUpscaledRaw = {
+                                                runWithGalleryPermission { viewModel.saveUpscaledRawToGallery() }
+                                            },
+                                            onClearUpscaled = { viewModel.clearUpscaled() }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Fixed Console: Clean Quick-Action Bar + 4-Tab Bar (unified StudioSurface)
+            val hasAnyEdits = !state.adjustments.isDefault || state.crop != CropParams()
+            val hasLastUsed = lastUsedAdjustments != null
+            val isMatchingLastUsed = lastUsedAdjustments != null && lastUsedAdjustments == state.adjustments
+            val canReuseLast = hasLastUsed && !isMatchingLastUsed
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                     .background(StudioSurface)
-                    .border(
-                        width = 1.dp,
-                        color = StudioOutline.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                    )
             ) {
-                when (state.selectedTab) {
-                    EditorTab.PRESETS -> PresetsPanel(
-                        presets = presets,
-                        activePresetId = state.activePresetId,
-                        onApplyPreset = { viewModel.applyPreset(it) },
-                        onSavePreset = { viewModel.saveCustomPreset(it) },
-                        onDeletePreset = { viewModel.deleteCustomPreset(it) }
-                    )
-                    EditorTab.ADJUST -> AdjustPanel(
-                        adjustments = state.adjustments,
-                        canReuseLastAdjustments = lastUsedAdjustments != null && lastUsedAdjustments != state.adjustments,
-                        onReuseLastAdjustments = { viewModel.applyLastUsedAdjustments() },
-                        onUpdate = { viewModel.updateAdjustments(it) }
-                    )
-                    EditorTab.CROP -> CropPanel(
-                        crop = state.crop,
-                        deviceRatioText = "${deviceWidthPx}×${deviceHeightPx}",
-                        onAspectModeChange = { viewModel.setAspectMode(it) },
-                        onFillModeChange = { viewModel.setCanvasFillMode(it) },
-                        onRotate90 = { viewModel.rotate90() },
-                        onFlipHorizontal = { viewModel.toggleFlipHorizontal() },
-                        onResetCrop = { viewModel.resetCrop() }
-                    )
-                    EditorTab.UPSCALE -> {
-                        val orig = state.originalBitmap
-                        val up = state.upscaledBitmap
-                        val maxOut = state.maxOutputCap.maxSide
-                        val scaleFactor = state.selectedUpscaleScale.factor
-                        val rawW = (orig?.width ?: 0) * scaleFactor
-                        val rawH = (orig?.height ?: 0) * scaleFactor
-                        val rawLongest = max(rawW, rawH)
-                        val upscalePlan = if (orig != null) {
-                            ImageProcessor.computeUpscalePlan(orig.width, orig.height, scaleFactor, maxOut)
-                        } else {
-                            ImageProcessor.UpscalePlan(0, 0, 0, 0, false)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(Color.White.copy(alpha = 0.06f))
+                )
+                // Minimalist Unified Quick-Action Bar: Undo, Redo, Reset All, Reuse Last Adjustments
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = state.canUndo) {
+                                    StudioHaptics.confirmAction(view)
+                                    viewModel.undo()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                contentDescription = "上一步",
+                                tint = if (state.canUndo) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.30f),
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
-                        val predW = upscalePlan.outputWidth
-                        val predH = upscalePlan.outputHeight
-                        val isCapped = upscalePlan.isCapped
-                        val predictedRes = if (orig != null) "${predW}×${predH}" else "-"
-                        val meetsScreenSharpness = orig != null &&
-                            min(predW, predH) >= deviceWidthPx && max(predW, predH) >= deviceHeightPx
-                        val suggest4x = orig != null &&
-                            !meetsScreenSharpness &&
-                            state.selectedUpscaleScale == com.bgstudio.app.domain.UpscaleScale.X2
-                        val showContextualCapStrip = orig != null &&
-                            (rawLongest > (UpscaleMaxCap.CAP_6K.maxSide ?: 6144) ||
-                                (state.maxOutputCap == UpscaleMaxCap.CAP_4K && rawLongest > (UpscaleMaxCap.CAP_4K.maxSide ?: 4096)))
-                        val showMemoryRiskHint = orig != null &&
-                            state.maxOutputCap == UpscaleMaxCap.UNLIMITED &&
-                            rawW.toLong() * rawH.toLong() * 4L > 180L * 1024L * 1024L
-                        UpscalePanel(
-                            selectedFamily = state.selectedUpscaleFamily,
-                            selectedScale = state.selectedUpscaleScale,
-                            activeLabel = state.activeUpscaleLabel,
-                            sourceResolution = orig?.let { "${it.width}×${it.height}" } ?: "-",
-                            predictedResolution = predictedRes,
-                            meetsScreenSharpness = meetsScreenSharpness,
-                            suggest4x = suggest4x,
-                            showContextualCapStrip = showContextualCapStrip,
-                            isCappedByLimit = isCapped,
-                            showMemoryRiskHint = showMemoryRiskHint,
-                            upscaledResolution = up?.let { "${it.width}×${it.height}" },
-                            telemetry = state.upscaleTelemetry,
-                            useVulkanGpu = state.useVulkanGpu,
-                            maxOutputCap = state.maxOutputCap,
-                            isUpscaling = state.isUpscaling,
-                            progress = state.upscaleProgress,
-                            etaText = state.upscaleEtaText,
-                            showCompare = state.showUpscaleCompare,
-                            onSelectFamily = { viewModel.selectUpscaleFamily(it) },
-                            onSelectScale = { viewModel.selectUpscaleScale(it) },
-                            onSetUseVulkan = { viewModel.setUseVulkanGpu(it) },
-                            onSetMaxOutputCap = { viewModel.setMaxOutputCap(it) },
-                            onRunUpscale = { viewModel.runUpscale() },
-                            onCancelUpscale = { viewModel.cancelUpscale() },
-                            onToggleCompare = { viewModel.toggleUpscaleCompare() },
-                            onSaveUpscaledRaw = {
-                                runWithGalleryPermission { viewModel.saveUpscaledRawToGallery() }
-                            },
-                            onClearUpscaled = { viewModel.clearUpscaled() }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = state.canRedo) {
+                                    StudioHaptics.confirmAction(view)
+                                    viewModel.redo()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Redo,
+                                contentDescription = "下一步",
+                                tint = if (state.canRedo) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.30f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Row(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = hasAnyEdits) {
+                                    StudioHaptics.confirmAction(view)
+                                    viewModel.resetAll()
+                                }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = "恢复全部调整项",
+                                tint = if (hasAnyEdits) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.30f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "恢复全部",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasAnyEdits) StudioTextPrimary else StudioTextSecondary.copy(alpha = 0.35f),
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (canReuseLast) StudioPrimary.copy(alpha = 0.16f)
+                                else Color.White.copy(alpha = 0.04f)
+                            )
+                            .clickable(enabled = canReuseLast) {
+                                StudioHaptics.confirmAction(view)
+                                viewModel.applyLastUsedAdjustments()
+                            }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Restore,
+                            contentDescription = null,
+                            tint = if (canReuseLast) StudioPrimary else StudioTextSecondary.copy(alpha = 0.38f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isMatchingLastUsed) "已用上次调色" else "复用上次调色",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (canReuseLast) StudioPrimary else StudioTextSecondary.copy(alpha = 0.42f),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
                 // Bottom 4-Tab Dock
+                fun onSelectTabWithDrawer(tab: EditorTab) {
+                    val halfTargetPx = resolvedHalfDrawerPx
+                    val current = if (drawerPx < 0f) halfTargetPx else drawerPx
+                    if (state.selectedTab == tab) {
+                        // Tapping active tab toggles collapse / half-expand
+                        val target = if (current < halfTargetPx * 0.45f) halfTargetPx else 0f
+                        animateDrawerTo(target = target, haptic = true)
+                    } else {
+                        viewModel.selectTab(tab)
+                        if (current < 12f) {
+                            animateDrawerTo(target = halfTargetPx, haptic = false)
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(StudioObsidian.copy(alpha = 0.6f))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     StudioTabItem(
                         tab = EditorTab.PRESETS,
                         icon = Icons.Rounded.Palette,
                         selected = state.selectedTab == EditorTab.PRESETS,
-                        onClick = { viewModel.selectTab(EditorTab.PRESETS) }
+                        onClick = { onSelectTabWithDrawer(EditorTab.PRESETS) }
                     )
                     StudioTabItem(
                         tab = EditorTab.ADJUST,
                         icon = Icons.Rounded.Tune,
                         selected = state.selectedTab == EditorTab.ADJUST,
-                        onClick = { viewModel.selectTab(EditorTab.ADJUST) }
+                        onClick = { onSelectTabWithDrawer(EditorTab.ADJUST) }
                     )
                     StudioTabItem(
                         tab = EditorTab.CROP,
                         icon = Icons.Rounded.Crop,
                         selected = state.selectedTab == EditorTab.CROP,
-                        onClick = { viewModel.selectTab(EditorTab.CROP) }
+                        onClick = { onSelectTabWithDrawer(EditorTab.CROP) }
                     )
                     StudioTabItem(
                         tab = EditorTab.UPSCALE,
                         icon = Icons.Rounded.AutoAwesome,
                         selected = state.selectedTab == EditorTab.UPSCALE,
-                        onClick = { viewModel.selectTab(EditorTab.UPSCALE) }
+                        onClick = { onSelectTabWithDrawer(EditorTab.UPSCALE) }
                     )
                 }
             }
@@ -1112,18 +1429,19 @@ private fun StudioTabItem(
     val tint = if (selected) StudioPrimary else StudioTextSecondary
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) StudioPrimary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 6.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = icon,
             contentDescription = tab.label,
             tint = tint,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(20.dp)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = tab.label,
             fontSize = 11.sp,
