@@ -13,7 +13,7 @@
 
 <br/>
 
-**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.3)](https://github.com/luckyyjdev/KabeStudio/releases/latest)**
+**[⬇️ 前往 Releases 直接下载正式版 APK (v1.0.4)](https://github.com/luckyyjdev/KabeStudio/releases/latest)**
 
 </div>
 
