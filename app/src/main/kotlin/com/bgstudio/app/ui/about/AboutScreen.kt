@@ -4,8 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,8 +71,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,8 +115,8 @@ fun AboutScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val config = LocalConfiguration.current
-    val (screenW, screenH) = remember(context, config.orientation, config.screenWidthDp, config.screenHeightDp) {
+    val windowInfo = LocalWindowInfo.current
+    val (screenW, screenH) = remember(context, windowInfo.containerSize) {
         getRealScreenSizePx(context)
     }
 
@@ -144,7 +145,7 @@ fun AboutScreen(
 
     fun openUrl(url: String) {
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
         }.onFailure {
             scope.launch { snackbarHostState.showSnackbar("无法打开链接：$url") }
         }
@@ -153,7 +154,10 @@ fun AboutScreen(
     fun copyToClipboard(label: String, text: String, toast: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        scope.launch { snackbarHostState.showSnackbar(toast) }
+        // Android 13+ already displays a native clipboard confirmation overlay
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            scope.launch { snackbarHostState.showSnackbar(toast) }
+        }
     }
 
     val versionText = "v${BuildConfig.VERSION_NAME}"
@@ -163,11 +167,13 @@ fun AboutScreen(
 
     Scaffold(
         containerColor = StudioObsidian,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { _ ->
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(innerPadding)
                 .background(StudioObsidian)
                 .statusBarsPadding()
                 .navigationBarsPadding()

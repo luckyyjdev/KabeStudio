@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bgstudio.app.domain.AdjustmentParams
-import com.bgstudio.app.domain.UpscaleMaxCap
 import com.bgstudio.app.domain.UpscaleModelFamily
 import com.bgstudio.app.domain.UpscaleScale
 import kotlinx.coroutines.flow.Flow
@@ -19,8 +18,7 @@ private val Context.userPrefsDataStore by preferencesDataStore(name = "bgstudio_
 data class UpscalePreferences(
     val family: UpscaleModelFamily = UpscaleModelFamily.REAL_ESRGAN,
     val scale: UpscaleScale = UpscaleScale.X2,
-    val useVulkanGpu: Boolean = true,
-    val maxOutputCap: UpscaleMaxCap = UpscaleMaxCap.UNLIMITED
+    val useVulkanGpu: Boolean = true
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -29,7 +27,6 @@ class UserPreferencesRepository(private val context: Context) {
     private val keyFamily = stringPreferencesKey("upscale_family")
     private val keyScale = stringPreferencesKey("upscale_scale")
     private val keyVulkan = booleanPreferencesKey("upscale_use_vulkan")
-    private val keyMaxCap = stringPreferencesKey("upscale_max_cap")
     private val keyLastExportFormat = stringPreferencesKey("last_export_format")
     private val keyLastAdjustments = stringPreferencesKey("last_used_adjustments_json")
 
@@ -41,10 +38,7 @@ class UserPreferencesRepository(private val context: Context) {
             scale = prefs[keyScale]?.let { name ->
                 UpscaleScale.entries.firstOrNull { it.name == name }
             } ?: UpscaleScale.X2,
-            useVulkanGpu = prefs[keyVulkan] ?: true,
-            maxOutputCap = prefs[keyMaxCap]?.let { name ->
-                UpscaleMaxCap.entries.firstOrNull { it.name == name }
-            } ?: UpscaleMaxCap.UNLIMITED
+            useVulkanGpu = prefs[keyVulkan] ?: true
         )
     }
 
@@ -71,10 +65,6 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setUseVulkanGpu(enabled: Boolean) {
         context.userPrefsDataStore.edit { it[keyVulkan] = enabled }
-    }
-
-    suspend fun setMaxOutputCap(cap: UpscaleMaxCap) {
-        context.userPrefsDataStore.edit { it[keyMaxCap] = cap.name }
     }
 
     suspend fun setLastExportFormat(format: ExportFormat) {

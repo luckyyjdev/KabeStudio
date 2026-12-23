@@ -12,6 +12,7 @@ import com.bgstudio.app.domain.ImageProcessor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -238,20 +239,28 @@ class HistoryRepository(private val context: Context) {
         }
     }
 
+    suspend fun findEntryById(id: String): HistoryEntry? = withContext(Dispatchers.IO) {
+        historyEntries.first().firstOrNull { it.id == id }
+    }
+
     suspend fun renameEntry(id: String, newName: String) = withContext(Dispatchers.IO) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return@withContext
-        mutateEntries { existing ->
-            existing.map { entry ->
-                if (entry.id == id) entry.copy(name = trimmed) else entry
+        entryMutationMutex.withLock {
+            mutateEntries { existing ->
+                existing.map { entry ->
+                    if (entry.id == id) entry.copy(name = trimmed) else entry
+                }
             }
         }
     }
 
     suspend fun togglePinEntry(id: String) = withContext(Dispatchers.IO) {
-        mutateEntries { existing ->
-            existing.map { entry ->
-                if (entry.id == id) entry.copy(isPinned = !entry.isPinned) else entry
+        entryMutationMutex.withLock {
+            mutateEntries { existing ->
+                existing.map { entry ->
+                    if (entry.id == id) entry.copy(isPinned = !entry.isPinned) else entry
+                }
             }
         }
     }
@@ -280,8 +289,7 @@ class HistoryRepository(private val context: Context) {
                     tmpFile.delete()
                     false
                 } else {
-                    if (targetFile.exists()) targetFile.delete()
-                    tmpFile.renameTo(targetFile)
+                    tmpFile.renameTo(targetFile) || (targetFile.delete() && tmpFile.renameTo(targetFile))
                 }
             }.getOrDefault(false)
             if (!saved) {
@@ -339,35 +347,44 @@ class HistoryRepository(private val context: Context) {
             val ext = srcImage.extension.ifBlank { "png" }
             val dstImage = File(historyDir, "${newId}.$ext")
             val dstThumb = File(historyDir, "${newId}_thumb.jpg")
-            srcImage.copyTo(dstImage, overwrite = true)
+            var dstUpFile: File? = null
+            try {
+                srcImage.copyTo(dstImage, overwrite = true)
 
-            val srcThumb = File(entry.thumbPath)
-            if (srcThumb.exists()) {
-                srcThumb.copyTo(dstThumb, overwrite = true)
+                val srcThumb = File(entry.thumbPath)
+                if (srcThumb.exists()) {
+                    srcThumb.copyTo(dstThumb, overwrite = true)
+                }
+
+                var dstUpscaledPath: String? = null
+                val srcUpscaled = entry.upscaledImagePath?.let { File(it) }
+                if (srcUpscaled != null && srcUpscaled.exists()) {
+                    val dstUp = File(historyDir, "${newId}_upscaled.jpg")
+                    dstUpFile = dstUp
+                    srcUpscaled.copyTo(dstUp, overwrite = true)
+                    dstUpscaledPath = dstUp.absolutePath
+                }
+
+                val copy = entry.copy(
+                    id = newId,
+                    name = "${entry.displayName} (副本)",
+                    isPinned = false,
+                    imagePath = dstImage.absolutePath,
+                    thumbPath = dstThumb.absolutePath,
+                    upscaledImagePath = dstUpscaledPath,
+                    upscaleLabel = if (dstUpscaledPath != null) entry.upscaleLabel else null,
+                    upscaledWidth = if (dstUpscaledPath != null) entry.upscaledWidth else 0,
+                    upscaledHeight = if (dstUpscaledPath != null) entry.upscaledHeight else 0,
+                    updatedAt = System.currentTimeMillis()
+                )
+
+                mutateEntries { existing -> listOf(copy) + existing }
+            } catch (t: Throwable) {
+                dstImage.delete()
+                dstThumb.delete()
+                dstUpFile?.delete()
+                throw t
             }
-
-            var dstUpscaledPath: String? = null
-            val srcUpscaled = entry.upscaledImagePath?.let { File(it) }
-            if (srcUpscaled != null && srcUpscaled.exists()) {
-                val dstUp = File(historyDir, "${newId}_upscaled.jpg")
-                srcUpscaled.copyTo(dstUp, overwrite = true)
-                dstUpscaledPath = dstUp.absolutePath
-            }
-
-            val copy = entry.copy(
-                id = newId,
-                name = "${entry.displayName} (副本)",
-                isPinned = false,
-                imagePath = dstImage.absolutePath,
-                thumbPath = dstThumb.absolutePath,
-                upscaledImagePath = dstUpscaledPath,
-                upscaleLabel = if (dstUpscaledPath != null) entry.upscaleLabel else null,
-                upscaledWidth = if (dstUpscaledPath != null) entry.upscaledWidth else 0,
-                upscaledHeight = if (dstUpscaledPath != null) entry.upscaledHeight else 0,
-                updatedAt = System.currentTimeMillis()
-            )
-
-            mutateEntries { existing -> listOf(copy) + existing }
         }
     }
 

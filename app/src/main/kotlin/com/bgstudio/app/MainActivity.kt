@@ -107,29 +107,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Crossfade(targetState = destination, label = "root_screen") { dest ->
-                    when (dest) {
-                        RootDestination.EDITOR -> EditorScreen(
-                            viewModel = editorViewModel,
-                            onBack = { editorViewModel.closeEditor() }
-                        )
-                        RootDestination.ABOUT -> AboutScreen(
-                            onBack = { showAbout = false }
-                        )
-                        RootDestination.PROJECTS -> ProjectsScreen(
-                            projects = historyEntries,
-                            onBack = { showAllProjects = false },
-                            onCreateNew = { launchImagePicker() },
-                            onOpenProject = { entry -> editorViewModel.loadFromHistory(entry) },
-                            onRenameProject = { entry, newName ->
-                                editorViewModel.renameHistoryEntry(entry, newName)
-                            },
-                            onTogglePin = { entry -> editorViewModel.togglePinHistoryEntry(entry) },
-                            onDuplicateProject = { entry -> editorViewModel.duplicateHistoryEntry(entry) },
-                            onDeleteProject = { entry -> editorViewModel.deleteHistoryEntry(entry) }
-                        )
-                        RootDestination.HOME -> Box(modifier = Modifier.fillMaxSize()) {
-                            HomeScreen(
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Crossfade(targetState = destination, label = "root_screen") { dest ->
+                        when (dest) {
+                            RootDestination.EDITOR -> EditorScreen(
+                                viewModel = editorViewModel,
+                                onBack = { editorViewModel.closeEditor() }
+                            )
+                            RootDestination.ABOUT -> AboutScreen(
+                                onBack = { showAbout = false }
+                            )
+                            RootDestination.PROJECTS -> ProjectsScreen(
+                                projects = historyEntries,
+                                onBack = { showAllProjects = false },
+                                onCreateNew = { launchImagePicker() },
+                                onOpenProject = { entry -> editorViewModel.loadFromHistory(entry) },
+                                onRenameProject = { entry, newName ->
+                                    editorViewModel.renameHistoryEntry(entry, newName)
+                                },
+                                onTogglePin = { entry -> editorViewModel.togglePinHistoryEntry(entry) },
+                                onDuplicateProject = { entry -> editorViewModel.duplicateHistoryEntry(entry) },
+                                onDeleteProject = { entry -> editorViewModel.deleteHistoryEntry(entry) }
+                            )
+                            RootDestination.HOME -> HomeScreen(
                                 historyEntries = historyEntries,
                                 onPickImage = { launchImagePicker() },
                                 onOpenHistory = { entry -> editorViewModel.loadFromHistory(entry) },
@@ -137,13 +137,16 @@ class MainActivity : ComponentActivity() {
                                 onOpenAllProjects = { showAllProjects = true },
                                 onOpenAbout = { showAbout = true }
                             )
-                            SnackbarHost(
-                                hostState = homeSnackbarHostState,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .navigationBarsPadding()
-                            )
                         }
+                    }
+
+                    if (!isInEditor) {
+                        SnackbarHost(
+                            hostState = homeSnackbarHostState,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                        )
                     }
                 }
             }

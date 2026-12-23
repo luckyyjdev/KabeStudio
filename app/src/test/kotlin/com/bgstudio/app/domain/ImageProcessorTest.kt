@@ -181,4 +181,32 @@ class ImageProcessorTest {
         assertEquals(256, extreme.outputWidth)
         assertEquals(4096, extreme.outputHeight)
     }
+
+    @Test
+    fun edgeColorPalette_verticalForMatchesClockwiseRotation() {
+        val palette = ImageProcessor.EdgeColorPalette(
+            top = 0x110000,
+            bottom = 0x220000,
+            left = 0x330000,
+            right = 0x440000
+        )
+        assertEquals(0x110000 to 0x220000, palette.verticalFor(0))
+        assertEquals(0x330000 to 0x440000, palette.verticalFor(90))
+        assertEquals(0x220000 to 0x110000, palette.verticalFor(180))
+        assertEquals(0x440000 to 0x330000, palette.verticalFor(270))
+        assertEquals(0x440000 to 0x330000, palette.verticalFor(-90))
+    }
+
+    @Test
+    fun computeOutputDimensions_preservesUpscaledResolutionAbove4KWhenAllowed() {
+        val targetRatio = 9f / 16f
+        val (w, h) = ImageProcessor.computeOutputDimensions(
+            targetRatio = targetRatio,
+            deviceHeight = 2400,
+            sourceHeight = 6144,
+            maxSide = 6144
+        )
+        assertEquals(3456, w)
+        assertEquals(6144, h)
+    }
 }

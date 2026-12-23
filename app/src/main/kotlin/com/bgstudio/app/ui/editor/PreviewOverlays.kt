@@ -375,7 +375,7 @@ private fun HomeScreenOverlay(
                             cornerRadius = cornerRadius
                         )
                     }
-                    DockSlot(badgeCount = 3, scale = scale, modifier = Modifier.weight(1f)) {
+                    DockSlot(modifier = Modifier.weight(1f), badgeCount = 3, scale = scale) {
                         GradientSquircleIcon(
                             icon = Icons.Rounded.ChatBubble,
                             colors = listOf(Color(0xFF34D399), Color(0xFF10B981)),
@@ -477,9 +477,9 @@ private fun LabeledAppSlot(
 
 @Composable
 private fun DockSlot(
+    modifier: Modifier = Modifier,
     badgeCount: Int = 0,
     scale: Float = 1f,
-    modifier: Modifier = Modifier,
     iconContent: @Composable () -> Unit
 ) {
     Box(

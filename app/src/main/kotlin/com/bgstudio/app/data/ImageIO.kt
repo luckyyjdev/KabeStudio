@@ -146,7 +146,7 @@ object ImageIO {
         format: ExportFormat
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val fileName = "KabeStudio_$timestamp.${format.extension}"
             val compressFormat = when (format) {
                 ExportFormat.PNG -> Bitmap.CompressFormat.PNG

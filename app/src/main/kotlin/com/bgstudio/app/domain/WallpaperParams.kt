@@ -122,12 +122,6 @@ enum class UpscaleScale(val factor: Int, val label: String) {
     X4(4, "4x")
 }
 
-enum class UpscaleMaxCap(val label: String, val maxSide: Int?) {
-    CAP_4K("4K", 4096),
-    CAP_6K("6K", 6144),
-    UNLIMITED("不限制", null)
-}
-
 @Serializable
 data class WallpaperPreset(
     val id: String,

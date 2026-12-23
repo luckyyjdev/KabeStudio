@@ -62,8 +62,16 @@ struct CachedNet {
     std::shared_ptr<ncnn::Net> net;
 };
 
-std::mutex g_netCacheMutex;
-CachedNet g_cachedNet;
+// Heap-allocated singletons avoid static destruction order fiasco against ncnn's Vulkan globals on process exit.
+std::mutex& netCacheMutex() {
+    static auto* mtx = new std::mutex();
+    return *mtx;
+}
+
+CachedNet& netCache() {
+    static auto* cache = new CachedNet();
+    return *cache;
+}
 
 std::shared_ptr<ncnn::Net> getOrLoadNet(
     AAssetManager* mgr,
@@ -73,12 +81,13 @@ std::shared_ptr<ncnn::Net> getOrLoadNet(
     int* outError
 ) {
     {
-        std::lock_guard<std::mutex> lock(g_netCacheMutex);
-        if (g_cachedNet.net &&
-            g_cachedNet.paramPath == paramPath &&
-            g_cachedNet.binPath == binPath &&
-            g_cachedNet.enableVulkan == enableVulkan) {
-            return g_cachedNet.net;
+        std::lock_guard<std::mutex> lock(netCacheMutex());
+        CachedNet& cached = netCache();
+        if (cached.net &&
+            cached.paramPath == paramPath &&
+            cached.binPath == binPath &&
+            cached.enableVulkan == enableVulkan) {
+            return cached.net;
         }
     }
 
@@ -103,41 +112,50 @@ std::shared_ptr<ncnn::Net> getOrLoadNet(
     }
 
     {
-        std::lock_guard<std::mutex> lock(g_netCacheMutex);
-        g_cachedNet.paramPath = paramPath;
-        g_cachedNet.binPath = binPath;
-        g_cachedNet.enableVulkan = enableVulkan;
-        g_cachedNet.net = net;
+        std::lock_guard<std::mutex> lock(netCacheMutex());
+        CachedNet& cached = netCache();
+        cached.paramPath = paramPath;
+        cached.binPath = binPath;
+        cached.enableVulkan = enableVulkan;
+        cached.net = net;
     }
     LOGI("Loaded and cached model %s (vulkan=%d, threads=%d)",
          paramPath.c_str(), enableVulkan ? 1 : 0, net->opt.num_threads);
     return net;
 }
 
+std::once_flag g_gpuInitOnce;
+bool g_gpuInitSuccess = false;
+
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeReleaseCache(JNIEnv* /*env*/, jobject /*thiz*/) {
-    std::lock_guard<std::mutex> lock(g_netCacheMutex);
-    if (g_cachedNet.net) {
-        g_cachedNet.net.reset();
-        g_cachedNet.paramPath.clear();
-        g_cachedNet.binPath.clear();
-        g_cachedNet.enableVulkan = false;
+    std::lock_guard<std::mutex> lock(netCacheMutex());
+    CachedNet& cached = netCache();
+    if (cached.net) {
+        cached.net.reset();
+        cached.paramPath.clear();
+        cached.binPath.clear();
+        cached.enableVulkan = false;
         LOGI("Released cached ncnn::Net");
     }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeInitGpu(JNIEnv* /*env*/, jobject /*thiz*/) {
-    int ret = ncnn::create_gpu_instance();
-    if (ret != 0) {
-        LOGE("ncnn::create_gpu_instance failed: %d", ret);
-        return JNI_FALSE;
-    }
-    int gpu_count = ncnn::get_gpu_count();
-    LOGI("ncnn Vulkan initialized, gpu_count=%d", gpu_count);
-    return gpu_count > 0 ? JNI_TRUE : JNI_FALSE;
+    std::call_once(g_gpuInitOnce, []() {
+        int ret = ncnn::create_gpu_instance();
+        if (ret != 0) {
+            LOGE("ncnn::create_gpu_instance failed: %d", ret);
+            g_gpuInitSuccess = false;
+            return;
+        }
+        int gpu_count = ncnn::get_gpu_count();
+        LOGI("ncnn Vulkan initialized, gpu_count=%d", gpu_count);
+        g_gpuInitSuccess = gpu_count > 0;
+    });
+    return g_gpuInitSuccess ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -183,7 +201,14 @@ Java_com_bgstudio_app_upscale_AnimeUpscaler_nativeUpscaleBitmap(
     const int outW = static_cast<int>(outInfo.width);
     const int outH = static_cast<int>(outInfo.height);
 
-    if (outW != inW * scale || outH != inH * scale) {
+    if (inW <= 0 || inH <= 0 || outW <= 0 || outH <= 0 || scale <= 0 || scale > 8) {
+        LOGE("Invalid upscale dimensions/scale: in=%dx%d out=%dx%d scale=%d", inW, inH, outW, outH, scale);
+        return -4;
+    }
+
+    const int64_t expectedOutW = static_cast<int64_t>(inW) * static_cast<int64_t>(scale);
+    const int64_t expectedOutH = static_cast<int64_t>(inH) * static_cast<int64_t>(scale);
+    if (expectedOutW != outW || expectedOutH != outH) {
         LOGE("Output dimensions (%dx%d) do not match input (%dx%d) * %d", outW, outH, inW, inH, scale);
         return -4;
     }

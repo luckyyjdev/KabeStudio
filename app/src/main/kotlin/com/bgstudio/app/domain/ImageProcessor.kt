@@ -14,6 +14,9 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
+import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -63,30 +66,49 @@ object ImageProcessor {
         return combined.array
     }
 
+    data class EdgeColorPalette(
+        val top: Int = Color.BLACK,
+        val bottom: Int = Color.BLACK,
+        val left: Int = Color.BLACK,
+        val right: Int = Color.BLACK
+    ) {
+        /**
+         * Resolve the vertical (top, bottom) edge colors after clockwise [rotationDegrees].
+         * Screen-space horizontal flip swaps left/right only and leaves top/bottom unchanged.
+         */
+        fun verticalFor(rotationDegrees: Int): Pair<Int, Int> {
+            return when (((rotationDegrees % 360) + 360) % 360) {
+                90 -> left to right
+                180 -> bottom to top
+                270 -> right to left
+                else -> top to bottom
+            }
+        }
+    }
+
     /**
-     * Extract average top and bottom colors for smart gradient canvas extension.
+     * Extract average top, bottom, left, and right edge colors so rotated previews match export 1:1.
      */
-    fun extractEdgeColors(bitmap: Bitmap): Pair<Int, Int> {
+    fun extractEdgeColorPalette(bitmap: Bitmap): EdgeColorPalette {
         val w = bitmap.width
         val h = bitmap.height
-        if (w <= 0 || h <= 0) return Color.BLACK to Color.BLACK
+        if (w <= 0 || h <= 0) return EdgeColorPalette()
 
-        val sampleCols = min(24, w)
-        val stepX = max(1, w / sampleCols)
-        val topBand = max(1, (h * 0.08f).roundToInt())
-        val bottomStart = max(0, h - topBand)
+        val bandH = max(1, (h * 0.08f).roundToInt())
+        val bandW = max(1, (w * 0.08f).roundToInt())
 
-        fun avgColor(yStart: Int, yEnd: Int): Int {
+        fun avgRegion(xStart: Int, xEnd: Int, yStart: Int, yEnd: Int): Int {
             var r = 0L
             var g = 0L
             var b = 0L
             var count = 0L
+            val stepX = max(1, (xEnd - xStart) / 24)
             val stepY = max(1, (yEnd - yStart) / 6)
             var y = yStart
             while (y < yEnd) {
-                var x = 0
-                while (x < w) {
-                    val px = bitmap.getPixel(x, y)
+                var x = xStart
+                while (x < xEnd) {
+                    val px = bitmap[x, y]
                     r += Color.red(px)
                     g += Color.green(px)
                     b += Color.blue(px)
@@ -103,7 +125,20 @@ object ImageProcessor {
             )
         }
 
-        return avgColor(0, topBand) to avgColor(bottomStart, h)
+        return EdgeColorPalette(
+            top = avgRegion(0, w, 0, bandH),
+            bottom = avgRegion(0, w, max(0, h - bandH), h),
+            left = avgRegion(0, bandW, 0, h),
+            right = avgRegion(max(0, w - bandW), w, 0, h)
+        )
+    }
+
+    /**
+     * Extract average top and bottom colors for smart gradient canvas extension.
+     */
+    fun extractEdgeColors(bitmap: Bitmap): Pair<Int, Int> {
+        val palette = extractEdgeColorPalette(bitmap)
+        return palette.top to palette.bottom
     }
 
     /**
@@ -127,7 +162,7 @@ object ImageProcessor {
         }
         val targetW = (w * scale).roundToInt().coerceAtLeast(1)
         val targetH = (h * scale).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        return source.scale(targetW, targetH, filter = true)
     }
 
     /**
@@ -174,16 +209,17 @@ object ImageProcessor {
     }
 
     /**
-     * Apply rotation & horizontal flip to produce the oriented source bitmap.
+     * Apply rotation first, then screen-space horizontal flip so "水平镜像" always flips left-to-right
+     * on screen even after a 90°/270° rotation.
      */
     fun transformOrientation(source: Bitmap, rotationDegrees: Int, flipHorizontal: Boolean): Bitmap {
         if (rotationDegrees % 360 == 0 && !flipHorizontal) return source
         val matrix = Matrix()
-        if (flipHorizontal) {
-            matrix.postScale(-1f, 1f)
-        }
         if (rotationDegrees % 360 != 0) {
             matrix.postRotate(rotationDegrees.toFloat())
+        }
+        if (flipHorizontal) {
+            matrix.postScale(-1f, 1f)
         }
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
@@ -281,12 +317,15 @@ object ImageProcessor {
                 oriented.width,
                 oriented.height
             )
+            // Preserve upscaled resolution up to 8K instead of downscaling back to 4096px
+            val exportMaxSide = max(4096, min(max(oriented.width, oriented.height), 8192))
             val (outWidth, outHeight) = computeOutputDimensions(
                 targetRatio = targetRatio,
                 deviceHeight = deviceHeight,
-                sourceHeight = oriented.height
+                sourceHeight = oriented.height,
+                maxSide = exportMaxSide
             )
-            val output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+            val output = createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
             drawWallpaperContent(
                 output = output,
                 oriented = oriented,
@@ -316,7 +355,7 @@ object ImageProcessor {
         try {
             val outW = 300
             val outH = 380
-            val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val output = createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             drawWallpaperContent(
                 output = output,
                 oriented = oriented,
@@ -385,11 +424,15 @@ object ImageProcessor {
                 canvas.drawRect(0f, 0f, outWidth.toFloat(), outHeight.toFloat(), bgPaint)
             }
             CanvasFillMode.BLUR_BACKGROUND -> {
-                val smallW = if (isThumbnail) 120 else 240
-                val smallH = max(smallW, (smallW / targetRatio).roundToInt()).coerceAtMost(640)
+                val baseDim = if (isThumbnail) 120 else 240
+                val (smallW, smallH) = if (targetRatio >= 1f) {
+                    (baseDim * targetRatio).roundToInt().coerceIn(baseDim, 480) to baseDim
+                } else {
+                    baseDim to (baseDim / targetRatio).roundToInt().coerceIn(baseDim, 640)
+                }
                 val scaleToSmallX = smallW.toFloat() / outWidth.toFloat()
                 val scaleToSmallY = smallH.toFloat() / outHeight.toFloat()
-                val smallBg = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
+                val smallBg = createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
                 try {
                     val bgCanvas = Canvas(smallBg)
                     val mirrorMatrix = Matrix(imgMatrix).apply {
@@ -474,7 +517,7 @@ object ImageProcessor {
             if (!isThumbnail && max(outWidth, outHeight) > 1440 && scaledRadius >= 2) {
                 val halfW = (outWidth / 2).coerceAtLeast(64)
                 val halfH = (outHeight / 2).coerceAtLeast(64)
-                val half = Bitmap.createScaledBitmap(output, halfW, halfH, true)
+                val half = output.scale(halfW, halfH, filter = true)
                 try {
                     stackBlurInPlace(half, (scaledRadius / 2).coerceAtLeast(1))
                     canvas.drawBitmap(
@@ -569,10 +612,6 @@ object ImageProcessor {
 
         var divsum = (div + 1) shr 1
         divsum *= divsum
-        val dv = IntArray(256 * divsum)
-        for (i in dv.indices) {
-            dv[i] = i / divsum
-        }
 
         val stack = Array(div) { IntArray(3) }
         val r1 = radius + 1
@@ -613,9 +652,9 @@ object ImageProcessor {
             var stackpointer = radius
 
             for (x in 0 until w) {
-                r[yi] = dv[rsum]
-                g[yi] = dv[gsum]
-                b[yi] = dv[bsum]
+                r[yi] = rsum / divsum
+                g[yi] = gsum / divsum
+                b[yi] = bsum / divsum
 
                 rsum -= routsum
                 gsum -= goutsum
@@ -700,9 +739,9 @@ object ImageProcessor {
             var stackpointer = radius
             for (y in 0 until h) {
                 pix[yi] = (0xff000000.toInt() and pix[yi]) or
-                    (dv[rsum] shl 16) or
-                    (dv[gsum] shl 8) or
-                    dv[bsum]
+                    ((rsum / divsum) shl 16) or
+                    ((gsum / divsum) shl 8) or
+                    (bsum / divsum)
 
                 rsum -= routsum
                 gsum -= goutsum

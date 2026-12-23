@@ -97,6 +97,7 @@ fun ProjectsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ProjectFilter.ALL) }
     var renamingTarget by remember { mutableStateOf<HistoryEntry?>(null) }
+    var deletingTarget by remember { mutableStateOf<HistoryEntry?>(null) }
 
     val filteredProjects = remember(projects, searchQuery, activeFilter) {
         val q = searchQuery.trim().lowercase()
@@ -271,7 +272,7 @@ fun ProjectsScreen(
                         onRename = { renamingTarget = entry },
                         onTogglePin = { onTogglePin(entry) },
                         onDuplicate = { onDuplicateProject(entry) },
-                        onDelete = { onDeleteProject(entry) }
+                        onDelete = { deletingTarget = entry }
                     )
                 }
             }
@@ -305,6 +306,36 @@ fun ProjectsScreen(
             dismissButton = {
                 TextButton(onClick = { renamingTarget = null }) {
                     Text("取消")
+                }
+            }
+        )
+    }
+
+    val deleteCandidate = deletingTarget
+    if (deleteCandidate != null) {
+        AlertDialog(
+            onDismissRequest = { deletingTarget = null },
+            containerColor = StudioSurfaceElevated,
+            title = { Text("删除项目", color = StudioTextPrimary) },
+            text = {
+                Text(
+                    "确定要删除「${deleteCandidate.displayName}」吗？原图、超分缓存与编辑参数将被永久清除。",
+                    color = StudioTextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deletingTarget = null
+                        onDeleteProject(deleteCandidate)
+                    }
+                ) {
+                    Text("删除", color = StudioError, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTarget = null }) {
+                    Text("取消", color = StudioTextSecondary)
                 }
             }
         )
