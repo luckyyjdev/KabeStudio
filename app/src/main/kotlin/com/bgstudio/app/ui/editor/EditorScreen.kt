@@ -17,9 +17,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,6 +78,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -718,30 +721,50 @@ fun EditorScreen(
                                             .graphicsLayer { rotationZ = 90f }
                                     )
                                 }
-                                Text(
-                                    text = originalBitmap?.let { "原图 ${it.width}×${it.height}" } ?: "原图",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
+                                val originalResText = originalBitmap?.let { "${it.width}×${it.height}" }
+                                val upscaledTitle = if (state.upscaledBitmap != null) {
+                                    "超分后"
+                                } else {
+                                    state.activeUpscaleLabel ?: "超分后"
+                                }
+                                val upscaledResText = state.upscaledBitmap?.let { "${it.width}×${it.height}" }
+                                val useCompactBadges = canvasW < 240.dp
+
+                                Row(
                                     modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.62f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                                Text(
-                                    text = state.upscaledBitmap?.let { "超分后 ${it.width}×${it.height}" }
-                                        ?: (state.activeUpscaleLabel ?: "超分后"),
-                                    color = Color(0xFF34D399),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.62f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 7.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.TopStart
+                                    ) {
+                                        CompareOverlayBadge(
+                                            title = "原图",
+                                            resolution = originalResText,
+                                            accentColor = Color.White,
+                                            subtitleColor = Color.White.copy(alpha = 0.78f),
+                                            compact = useCompactBadges,
+                                            horizontalAlignment = Alignment.Start
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.TopEnd
+                                    ) {
+                                        CompareOverlayBadge(
+                                            title = upscaledTitle,
+                                            resolution = upscaledResText,
+                                            accentColor = Color(0xFF34D399),
+                                            subtitleColor = Color(0xFF34D399).copy(alpha = 0.86f),
+                                            compact = useCompactBadges,
+                                            horizontalAlignment = Alignment.End,
+                                            titleFontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -930,6 +953,64 @@ fun EditorScreen(
                     viewModel.saveWallpaperToGallery(format, deviceWidthPx, deviceHeightPx)
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun CompareOverlayBadge(
+    title: String,
+    resolution: String?,
+    accentColor: Color,
+    subtitleColor: Color,
+    compact: Boolean,
+    horizontalAlignment: Alignment.Horizontal,
+    titleFontWeight: FontWeight = FontWeight.Medium
+) {
+    if (compact) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.64f))
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalAlignment = horizontalAlignment
+        ) {
+            Text(
+                text = title,
+                color = accentColor,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = titleFontWeight,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (resolution != null) {
+                Text(
+                    text = resolution,
+                    color = subtitleColor,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    } else {
+        Text(
+            text = if (resolution != null) "$title $resolution" else title,
+            color = accentColor,
+            fontSize = 10.sp,
+            fontWeight = titleFontWeight,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.64f))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
